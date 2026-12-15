@@ -16,7 +16,7 @@ type Fly struct {
 }
 
 func NewFly(origin, app, key string) (*Fly, error) {
-	c, err := client(origin, key)
+	c, err := HTTPClient(origin, key)
 	if err != nil || !validID.MatchString(app) {
 		return nil, ErrInvalid
 	}
@@ -39,7 +39,7 @@ func (m machine) instance() (Instance, error) {
 	if m.State == "started" {
 		m.State = "running"
 	}
-	return Instance{m.ID, m.Config.Metadata[tag], m.State}, nil
+	return Instance{m.ID, m.Config.Metadata[RequestLabel], m.State}, nil
 }
 
 func (p *Fly) call(ctx context.Context, method, path string, body, out any) error {
@@ -61,7 +61,7 @@ func (p *Fly) call(ctx context.Context, method, path string, body, out any) erro
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return status(resp.StatusCode)
+		return StatusError(resp.StatusCode)
 	}
 	if out != nil && json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out) != nil {
 		return ErrUnknown
@@ -76,7 +76,7 @@ func (p *Fly) Create(ctx context.Context, s Spec) (Instance, error) {
 	}
 	var m machine
 	err := p.call(ctx, "POST", "", map[string]any{"config": map[string]any{
-		"image": s.Image, "metadata": map[string]string{tag: s.Request, "atoll-template": s.Template},
+		"image": s.Image, "metadata": map[string]string{RequestLabel: s.Request, "atoll-template": s.Template},
 		"guest":   map[string]any{"cpus": s.CPU, "memory_mb": s.MemoryMiB, "cpu_kind": "shared"},
 		"restart": map[string]string{"policy": "no"},
 	}}, &m)
@@ -102,13 +102,13 @@ func (p *Fly) FindByRequest(ctx context.Context, key string) (Instance, error) {
 		return Instance{}, ErrInvalid
 	}
 	var list []machine
-	if err := p.call(ctx, "GET", "?metadata."+tag+"="+url.QueryEscape(key), nil, &list); err != nil {
+	if err := p.call(ctx, "GET", "?metadata."+RequestLabel+"="+url.QueryEscape(key), nil, &list); err != nil {
 		return Instance{}, err
 	}
 	if len(list) == 0 {
 		return Instance{}, ErrMissing
 	}
-	if len(list) != 1 || list[0].Config.Metadata[tag] != key {
+	if len(list) != 1 || list[0].Config.Metadata[RequestLabel] != key {
 		return Instance{}, ErrUnknown
 	}
 	return list[0].instance()

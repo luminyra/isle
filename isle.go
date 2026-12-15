@@ -71,7 +71,19 @@ func (s Spec) Validate(c Capabilities) error {
 	return nil
 }
 
-func client(origin, key string) (*http.Client, error) {
+// RequestLabel is the metadata key under which adapters store Spec.Request,
+// so that FindByRequest can locate an instance after a lost response.
+const RequestLabel = "atoll-request"
+
+// ValidID reports whether id is acceptable as a request, template or
+// instance ID: 1 to 80 ASCII letters, digits, underscores or hyphens.
+func ValidID(id string) bool { return validID.MatchString(id) }
+
+// HTTPClient checks a provider API origin and key for an adapter and returns
+// a client with a 30-second timeout that never follows redirects. The origin
+// has no path, query or credentials, and uses HTTPS unless it is loopback
+// HTTP. A bad origin or an empty key returns ErrInvalid.
+func HTTPClient(origin, key string) (*http.Client, error) {
 	u, err := url.Parse(origin)
 	if err != nil || key == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")) {
 		return nil, ErrInvalid
@@ -79,7 +91,9 @@ func client(origin, key string) (*http.Client, error) {
 	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
-func status(code int) error {
+// StatusError maps an HTTP status from a provider API to ErrDenied (401,
+// 403), ErrMissing (404), ErrInvalid (400, 422) or ErrUnknown.
+func StatusError(code int) error {
 	switch code {
 	case 401, 403:
 		return ErrDenied

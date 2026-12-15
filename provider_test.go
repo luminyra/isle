@@ -12,7 +12,7 @@ import (
 )
 
 func TestProviders(t *testing.T) {
-	for _, fly := range []bool{false, true} {
+	for _, fly := range []bool{true} {
 		t.Run(fmt.Sprintf("fly=%v", fly), func(t *testing.T) {
 			ctx := t.Context()
 			base := "/v1/sandboxes"
@@ -40,19 +40,19 @@ func TestProviders(t *testing.T) {
 					if fly {
 						data = data["config"].(map[string]any)
 					}
-					if data["metadata"].(map[string]any)[tag] != "req" {
+					if data["metadata"].(map[string]any)[RequestLabel] != "req" {
 						t.Error("tag")
 					}
 					fmt.Fprint(w, record)
 				case r.URL.Path == base && r.Method == "GET":
 					if fly {
-						if r.URL.Query().Get("metadata."+tag) != "req" {
+						if r.URL.Query().Get("metadata."+RequestLabel) != "req" {
 							t.Error("filter")
 						}
 						fmt.Fprintf(w, "[%s]", record)
 					} else {
 						meta, _ := url.ParseQuery(r.URL.Query().Get("metadata"))
-						if meta.Get(tag) != "req" {
+						if meta.Get(RequestLabel) != "req" {
 							t.Error("filter")
 						}
 						fmt.Fprintf(w, `{"items":[%s]}`, record)
@@ -73,11 +73,7 @@ func TestProviders(t *testing.T) {
 			defer srv.Close()
 			var p Provider
 			var err error
-			if fly {
-				p, err = NewFly(srv.URL, "test", "key")
-			} else {
-				p, err = NewOpenSandbox(srv.URL, "key")
-			}
+			p, err = NewFly(srv.URL, "test", "key")
 			if err != nil {
 				t.Fatal(err)
 			}

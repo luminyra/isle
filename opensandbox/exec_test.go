@@ -1,4 +1,4 @@
-package isle
+package opensandbox
 
 import (
 	"fmt"
@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/luminyra/isle"
 )
 
 func TestCommandStream(t *testing.T) {
@@ -18,9 +20,9 @@ func TestCommandStream(t *testing.T) {
 		{"lines", []string{"one", "two"}, "0", "one\ntwo", nil},
 		{"empty", []string{"一", "", "二"}, "0", "一\n\n二", nil},
 		{"newline", []string{"a\n", "b\r", "c"}, "0", "a\nb\rc", nil},
-		{"nonzero", nil, "1", "", ErrCommand},
-		{"cut", []string{"partial"}, "", "", ErrUnknown},
-		{"limit", strings.Split(strings.Repeat(strings.Repeat("x", 4096)+"|", 256), "|"), "0", "", ErrCommand},
+		{"nonzero", nil, "1", "", isle.ErrCommand},
+		{"cut", []string{"partial"}, "", "", isle.ErrUnknown},
+		{"limit", strings.Split(strings.Repeat(strings.Repeat("x", 4096)+"|", 256), "|"), "0", "", isle.ErrCommand},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +35,7 @@ func TestCommandStream(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			p, err := NewOpenSandbox(srv.URL, "test")
+			p, err := New(srv.URL, "test")
 			if err != nil {
 				t.Fatal(err)
 			}
