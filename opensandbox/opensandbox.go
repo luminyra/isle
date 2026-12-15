@@ -62,7 +62,7 @@ func info(x *osb.SandboxInfo, err error) (isle.Instance, error) {
 	if x == nil || !isle.ValidID(x.ID) {
 		return isle.Instance{}, isle.ErrUnknown
 	}
-	return isle.Instance{x.ID, x.Metadata[tag], strings.ToLower(string(x.Status.State))}, nil
+	return isle.Instance{ID: x.ID, Request: x.Metadata[tag], State: strings.ToLower(string(x.Status.State))}, nil
 }
 
 func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, error) {
