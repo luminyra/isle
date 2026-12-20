@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+Released as `v0.4.0`.
+
+### Removed
+
+- **Breaking:** remove the Fly Machines adapter (`Fly`, `NewFly`). OpenSandbox, in the module `isle/opensandbox`, is the only adapter; the root module keeps the contracts and the shared `HTTPClient`, `StatusError`, `ValidID` and `RequestLabel` helpers.
+
 ## [opensandbox 0.2.0] - 2026-12-20
 
 Released as `opensandbox/v0.2.0`.

@@ -88,8 +88,7 @@ type Spec struct {
 	// CPU is the number of CPUs; MemoryMiB is at least 128.
 	CPU, MemoryMiB int
 	// Expires is when the instance may go away; it must be in the future.
-	// OpenSandbox deletes the instance then; Fly does not use it, and the
-	// controller must delete the machine.
+	// OpenSandbox deletes the instance then.
 	Expires time.Time
 	// Require lists the capabilities the provider must have.
 	Require Capabilities
