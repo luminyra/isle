@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -50,7 +51,23 @@ func classify(err error) error {
 	if api, ok := errors.AsType[*osb.APIError](err); ok {
 		return isle.StatusError(api.StatusCode)
 	}
-	return isle.ErrUnknown
+	return fmt.Errorf("%w: %w", isle.ErrUnknown, err)
+}
+
+// state maps a sandbox state onto the isle State constants.
+func state(s osb.SandboxState) string {
+	switch v := strings.ToLower(string(s)); v {
+	case "pending", "creating", "starting", "resuming":
+		return isle.StatePending
+	case "pausing", "paused":
+		return isle.StatePaused
+	case "stopping", "stopped":
+		return isle.StateStopped
+	case "deleting", "deleted", "terminating", "terminated":
+		return isle.StateTerminated
+	default:
+		return v
+	}
 }
 
 const tag = isle.RequestLabel
@@ -62,9 +79,10 @@ func info(x *osb.SandboxInfo, err error) (isle.Instance, error) {
 	if x == nil || !isle.ValidID(x.ID) {
 		return isle.Instance{}, isle.ErrUnknown
 	}
-	return isle.Instance{ID: x.ID, Request: x.Metadata[tag], State: strings.ToLower(string(x.Status.State))}, nil
+	return isle.Instance{ID: x.ID, Request: x.Metadata[tag], State: state(x.Status.State)}, nil
 }
 
+// Create starts a container for s that the server deletes when s expires.
 func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, error) {
 	caps, _ := p.Capabilities(ctx)
 	if err := s.Validate(caps); err != nil {
@@ -78,6 +96,7 @@ func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, erro
 	}))
 }
 
+// Get returns the sandbox with the given ID.
 func (p *Provider) Get(ctx context.Context, id string) (isle.Instance, error) {
 	if !isle.ValidID(id) {
 		return isle.Instance{}, isle.ErrInvalid
@@ -85,6 +104,7 @@ func (p *Provider) Get(ctx context.Context, id string) (isle.Instance, error) {
 	return info(p.api.GetSandbox(ctx, id))
 }
 
+// FindByRequest returns the one sandbox tagged with the request ID.
 func (p *Provider) FindByRequest(ctx context.Context, key string) (isle.Instance, error) {
 	if !isle.ValidID(key) {
 		return isle.Instance{}, isle.ErrInvalid
@@ -102,6 +122,7 @@ func (p *Provider) FindByRequest(ctx context.Context, key string) (isle.Instance
 	return info(&list.Items[0], nil)
 }
 
+// Delete removes the sandbox.
 func (p *Provider) Delete(ctx context.Context, id string) error {
 	if !isle.ValidID(id) {
 		return isle.ErrInvalid
@@ -109,20 +130,28 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	return classify(p.api.DeleteSandbox(ctx, id))
 }
 
+// Exec runs a shell command in the sandbox and returns its standard output.
+// A command that exits with a nonzero code returns an *isle.CommandError.
 func (p *Provider) Exec(ctx context.Context, id, command string) (string, error) {
 	if !isle.ValidID(id) || command == "" {
 		return "", isle.ErrInvalid
 	}
 	api := osb.NewExecdClient(p.base+"/sandboxes/"+id+"/proxy/44772", "", osb.WithHTTPClient(p.http), osb.WithHeaders(map[string]string{"OPEN-SANDBOX-API-KEY": p.key}))
-	var out strings.Builder
+	var out, stderr strings.Builder
 	var done, failed, separator bool
+	exit := -1
 	err := api.RunCommand(ctx, osb.RunCommandRequest{Command: command, Timeout: 15000}, func(ev osb.StreamEvent) error {
 		var msg struct {
 			Type, Text string
-			Exit       int `json:"exit_code"`
+			Exit       *int `json:"exit_code"`
+			EValue     string
+			Error      *struct {
+				EValue string
+				Exit   *int `json:"exit_code"`
+			}
 		}
-		if json.Unmarshal([]byte(ev.Data), &msg) != nil {
-			return isle.ErrUnknown
+		if err := json.Unmarshal([]byte(ev.Data), &msg); err != nil {
+			return fmt.Errorf("%w: decode event: %w", isle.ErrUnknown, err)
 		}
 		switch msg.Type {
 		case "stdout":
@@ -130,28 +159,55 @@ func (p *Provider) Exec(ctx context.Context, id, command string) (string, error)
 			if separator {
 				out.WriteByte('\n')
 			}
-			if out.Len()+len(msg.Text) > 1<<20 {
-				failed = true
-				return isle.ErrCommand
+			if out.Len()+len(msg.Text) > maxOutput {
+				return errTooLong
 			}
 			out.WriteString(msg.Text)
 			separator = !strings.HasSuffix(msg.Text, "\n") && !strings.HasSuffix(msg.Text, "\r")
+		case "stderr":
+			if n := maxStderr - stderr.Len(); n > 0 {
+				stderr.WriteString(msg.Text[:min(n, len(msg.Text))])
+			}
 		case "error":
 			failed = true
+			value, code := msg.EValue, (*int)(nil)
+			if msg.Error != nil {
+				value, code = msg.Error.EValue, msg.Error.Exit
+			}
+			if code != nil {
+				exit = *code
+			} else if n, err := strconv.Atoi(value); err == nil {
+				exit = n
+			}
 		case "execution_complete":
 			done = true
-			failed = failed || msg.Exit != 0
+			if msg.Exit != nil && exit < 0 {
+				exit = *msg.Exit
+			}
+			failed = failed || exit != 0 && msg.Exit != nil
 		}
 		return nil
 	})
-	if failed {
-		return "", isle.ErrCommand
-	}
-	if err != nil || !done {
-		return "", isle.ErrUnknown
+	switch {
+	case errors.Is(err, errTooLong):
+		return "", err
+	case failed:
+		return "", &isle.CommandError{Exit: exit, Stdout: out.String(), Stderr: stderr.String()}
+	case err != nil:
+		return "", fmt.Errorf("%w: %w", isle.ErrUnknown, err)
+	case !done:
+		return "", fmt.Errorf("%w: the output stream ended before the command did", isle.ErrUnknown)
 	}
 	return out.String(), nil
 }
+
+// Output limits of Exec.
+const (
+	maxOutput = 1 << 20
+	maxStderr = 64 << 10
+)
+
+var errTooLong = fmt.Errorf("%w: the output exceeds 1 MiB", isle.ErrCommand)
 
 // BackendID identifies the control plane without disclosing its API key.
 func (p *Provider) BackendID() string { return "opensandbox:" + p.base }
