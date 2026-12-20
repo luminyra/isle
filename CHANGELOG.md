@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [opensandbox 0.2.1] - 2026-12-21
+
+Released as `opensandbox/v0.2.1`.
+
+### Changed
+
+- opensandbox requires isle v0.4.0, which removes the Fly Machines adapter; its provider test covers OpenSandbox alone.
+
 ## [0.4.0] - 2026-12-21
 
 Released as `v0.4.0`.
