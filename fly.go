@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // Fly provisions long-running workers. The image starts its own Crew connector.
@@ -15,6 +17,8 @@ type Fly struct {
 	http      *http.Client
 }
 
+// NewFly returns a provider for the machines of app at the Machines API
+// origin, given without /v1, with an API token.
 func NewFly(origin, app, key string) (*Fly, error) {
 	c, err := HTTPClient(origin, key)
 	if err != nil || !validID.MatchString(app) {
@@ -23,6 +27,7 @@ func NewFly(origin, app, key string) (*Fly, error) {
 	return &Fly{origin + "/v1/apps/" + app + "/machines", key, c}, nil
 }
 
+// Capabilities reports a microVM with none of the optional features.
 func (*Fly) Capabilities(context.Context) (Capabilities, error) {
 	return Capabilities{Isolation: "microvm"}, nil
 }
@@ -36,10 +41,26 @@ func (m machine) instance() (Instance, error) {
 	if !validID.MatchString(m.ID) {
 		return Instance{}, ErrUnknown
 	}
-	if m.State == "started" {
-		m.State = "running"
+	return Instance{m.ID, m.Config.Metadata[RequestLabel], flyState(m.State)}, nil
+}
+
+// flyState maps a machine state onto the State constants.
+func flyState(s string) string {
+	switch s = strings.ToLower(s); s {
+	case "created", "starting", "replacing":
+		return StatePending
+	case "started":
+		return StateRunning
+	case "suspending", "suspended":
+		return StatePaused
+	case "stopping", "stopped":
+		return StateStopped
+	case "destroying", "destroyed":
+		return StateTerminated
+	case "failed":
+		return StateFailed
 	}
-	return Instance{m.ID, m.Config.Metadata[RequestLabel], m.State}, nil
+	return s
 }
 
 func (p *Fly) call(ctx context.Context, method, path string, body, out any) error {
@@ -57,18 +78,23 @@ func (p *Fly) call(ctx context.Context, method, path string, body, out any) erro
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := p.http.Do(req)
 	if err != nil {
-		return ErrUnknown
+		return fmt.Errorf("%w: %w", ErrUnknown, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Read a little of the body, so that the connection can be reused.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return StatusError(resp.StatusCode)
 	}
-	if out != nil && json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out) != nil {
-		return ErrUnknown
+	if out != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
+			return fmt.Errorf("%w: decode response: %w", ErrUnknown, err)
+		}
 	}
 	return nil
 }
 
+// Create starts a machine for s with restarts disabled.
 func (p *Fly) Create(ctx context.Context, s Spec) (Instance, error) {
 	caps, _ := p.Capabilities(ctx)
 	if err := s.Validate(caps); err != nil {
@@ -86,6 +112,7 @@ func (p *Fly) Create(ctx context.Context, s Spec) (Instance, error) {
 	return m.instance()
 }
 
+// Get returns the machine with the given ID.
 func (p *Fly) Get(ctx context.Context, id string) (Instance, error) {
 	if !validID.MatchString(id) {
 		return Instance{}, ErrInvalid
@@ -97,6 +124,7 @@ func (p *Fly) Get(ctx context.Context, id string) (Instance, error) {
 	return m.instance()
 }
 
+// FindByRequest returns the one machine tagged with the request ID.
 func (p *Fly) FindByRequest(ctx context.Context, key string) (Instance, error) {
 	if !validID.MatchString(key) {
 		return Instance{}, ErrInvalid
@@ -114,6 +142,7 @@ func (p *Fly) FindByRequest(ctx context.Context, key string) (Instance, error) {
 	return list[0].instance()
 }
 
+// Delete removes the machine, stopping it first if needed.
 func (p *Fly) Delete(ctx context.Context, id string) error {
 	if !validID.MatchString(id) {
 		return ErrInvalid

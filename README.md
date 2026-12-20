@@ -39,12 +39,19 @@ Other adapters can reuse `HTTPClient`, `StatusError`, `ValidID` and
 Use a distinct provider request ID per allocation. ErrUnknown requires lookup
 by request ID before any decision. ErrMissing means absence at observation
 time. Deletion must be verified by Get. Never retry Create blindly.
+Errors wrap their cause, such as a network error or `context.Canceled`, so
+compare them with `errors.Is`. `Instance.State` uses the `State` constants
+(`pending`, `running`, `paused`, `stopped`, `terminated`, `failed`) for both
+adapters and passes other provider states through in lowercase. Fly does not
+use `Spec.Expires`; the controller deletes the machine.
 
 ## Output and provider identity
 
 Exec returns stdout text. Adjacent output events are separated by a newline
 unless the previous event ended in CR or LF. The 1 MiB bound includes
-inserted separators. Nonzero exits and overflow return ErrCommand.
+inserted separators. A nonzero exit returns an `*isle.CommandError` with
+the exit code, the stdout and the first 64 KiB of stderr; it matches
+ErrCommand, and `errors.AsType` retrieves it. Overflow returns ErrCommand.
 Truncated streams return ErrUnknown. Do not use text execution for binary
 files. BackendID identifies the API origin and, for Fly, the target app.
 It never contains the provider API key. Controllers must additionally

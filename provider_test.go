@@ -1,12 +1,16 @@
 package isle
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -102,5 +106,77 @@ func TestProviders(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestFlyErrorsKeepCause(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/apps/test/machines/bad" {
+			fmt.Fprint(w, "not json")
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	p, err := NewFly(srv.URL, "test", "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := p.Get(ctx, "one"); !errors.Is(err, ErrUnknown) || !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled Get = %v", err)
+	}
+	if _, err := p.Get(t.Context(), "bad"); !errors.Is(err, ErrUnknown) || !strings.Contains(err.Error(), "decode") {
+		t.Errorf("bad response = %v", err)
+	}
+}
+
+func TestFlyDrainsErrorBodies(t *testing.T) {
+	var conns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		fmt.Fprint(w, strings.Repeat("x", 8<<10))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	p, err := NewFly(srv.URL, "test", "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := p.Get(t.Context(), "one"); !errors.Is(err, ErrUnknown) {
+			t.Fatal(err)
+		}
+	}
+	if n := conns.Load(); n != 1 {
+		t.Errorf("%d connections for 3 requests", n)
+	}
+}
+
+func TestFlyStates(t *testing.T) {
+	for in, want := range map[string]string{
+		"created": StatePending, "starting": StatePending, "started": StateRunning, "suspended": StatePaused,
+		"stopping": StateStopped, "stopped": StateStopped, "destroying": StateTerminated, "destroyed": StateTerminated,
+		"failed": StateFailed, "Replacing": StatePending, "new-state": "new-state",
+	} {
+		if got := flyState(in); got != want {
+			t.Errorf("flyState(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCommandError(t *testing.T) {
+	var err error = &CommandError{Exit: 2, Stderr: "boom"}
+	if !errors.Is(err, ErrCommand) || !strings.Contains(err.Error(), "exit code 2") {
+		t.Errorf("err = %v", err)
+	}
+	if ce, ok := errors.AsType[*CommandError](fmt.Errorf("wrapped: %w", err)); !ok || ce.Stderr != "boom" {
+		t.Error("AsType")
 	}
 }

@@ -6,6 +6,36 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [opensandbox 0.2.0] - 2026-12-20
+
+Released as `opensandbox/v0.2.0`.
+
+### Changed
+
+- opensandbox: a command that exits with a nonzero code returns an `*isle.CommandError` with the exit code, the stdout and the first 64 KiB of stderr, instead of a bare `isle.ErrCommand`; it still matches `isle.ErrCommand` with `errors.Is`.
+- opensandbox: `ErrUnknown` wraps its cause, such as a network error, `context.Canceled` or a bad event, so compare errors with `errors.Is`.
+- opensandbox: sandbox states map onto the isle `State` constants: `Pausing` is `paused` and `Stopping` is `stopped`.
+- opensandbox requires isle v0.3.0.
+
+## [0.3.0] - 2026-12-20
+
+Released as `v0.3.0`.
+
+### Added
+
+- `CommandError`, a failed command's exit code and output, which matches `ErrCommand`.
+- `State` constants for `Instance.State`: `pending`, `running`, `paused`, `stopped`, `terminated` and `failed`.
+- Doc comments for every exported identifier.
+
+### Changed
+
+- Fly: `ErrUnknown` wraps its cause, such as a network error, `context.Canceled` or a decoding error, so compare errors with `errors.Is`.
+- Fly: machine states map onto the `State` constants, so `destroyed` is now `terminated`, `created` and `starting` are `pending`, and `suspended` is `paused`.
+
+### Fixed
+
+- Fly: the body of an error response is read before closing, so the connection is reused.
+
 ## [opensandbox 0.1.1] - 2026-12-19
 
 Released as `opensandbox/v0.1.1`.
