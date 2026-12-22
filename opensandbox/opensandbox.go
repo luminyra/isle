@@ -20,17 +20,24 @@ import (
 type Provider struct {
 	api       *osb.LifecycleClient
 	base, key string
+	owner     string
 	http      *http.Client
 }
 
 // New returns a provider for the server at origin, given without /v1, and
-// its API key. Use HTTPS outside loopback.
-func New(origin, key string) (*Provider, error) {
+// its API key. Use HTTPS outside loopback. The owner names the application,
+// such as "atoll": the provider labels the sandboxes it creates with it and
+// finds only those, so that applications can share a server. An owner that
+// isle.ValidID rejects returns isle.ErrInvalid.
+func New(origin, key, owner string) (*Provider, error) {
 	h, err := isle.HTTPClient(origin, key)
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{osb.NewLifecycleClient(origin+"/v1", key, osb.WithHTTPClient(h)), origin + "/v1", key, h}, nil
+	if !isle.ValidID(owner) {
+		return nil, isle.ErrInvalid
+	}
+	return &Provider{osb.NewLifecycleClient(origin+"/v1", key, osb.WithHTTPClient(h)), origin + "/v1", key, owner, h}, nil
 }
 
 var (
@@ -71,8 +78,6 @@ func state(s osb.SandboxState) string {
 	}
 }
 
-const tag = isle.RequestLabel
-
 func info(x *osb.SandboxInfo, err error) (isle.Instance, error) {
 	if err != nil {
 		return isle.Instance{}, classify(err)
@@ -80,7 +85,7 @@ func info(x *osb.SandboxInfo, err error) (isle.Instance, error) {
 	if x == nil || !isle.ValidID(x.ID) {
 		return isle.Instance{}, isle.ErrUnknown
 	}
-	return isle.Instance{ID: x.ID, Request: x.Metadata[tag], State: state(x.Status.State)}, nil
+	return isle.Instance{ID: x.ID, Request: x.Metadata[isle.RequestLabel], State: state(x.Status.State)}, nil
 }
 
 // Create starts a container for s that the server deletes when s expires.
@@ -93,7 +98,8 @@ func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, erro
 	return info(p.api.CreateSandbox(ctx, osb.CreateSandboxRequest{
 		Image: &osb.ImageSpec{URI: s.Image}, Entrypoint: []string{"/bin/sh", "-c", "sleep " + strconv.Itoa(timeout)},
 		ResourceLimits: osb.ResourceLimits{"cpu": strconv.Itoa(s.CPU), "memory": strconv.Itoa(s.MemoryMiB) + "Mi"},
-		Timeout:        &timeout, Metadata: map[string]string{tag: s.Request, "atoll-template": s.Template},
+		Timeout:        &timeout,
+		Metadata:       map[string]string{isle.OwnerLabel: p.owner, isle.RequestLabel: s.Request, isle.TemplateLabel: s.Template},
 	}))
 }
 
@@ -105,22 +111,24 @@ func (p *Provider) Get(ctx context.Context, id string) (isle.Instance, error) {
 	return info(p.api.GetSandbox(ctx, id))
 }
 
-// FindByRequest returns the one sandbox tagged with the request ID.
+// FindByRequest returns the owner's one sandbox labelled with the request ID.
 func (p *Provider) FindByRequest(ctx context.Context, key string) (isle.Instance, error) {
 	if !isle.ValidID(key) {
 		return isle.Instance{}, isle.ErrInvalid
 	}
-	list, err := p.api.ListSandboxes(ctx, osb.ListOptions{Metadata: map[string]string{tag: key}, PageSize: 2})
+	labels := map[string]string{isle.OwnerLabel: p.owner, isle.RequestLabel: key}
+	list, err := p.api.ListSandboxes(ctx, osb.ListOptions{Metadata: labels, PageSize: 2})
 	if err != nil {
 		return isle.Instance{}, classify(err)
 	}
 	if len(list.Items) == 0 {
 		return isle.Instance{}, isle.ErrMissing
 	}
-	if len(list.Items) != 1 || list.Items[0].Metadata[tag] != key {
+	x := &list.Items[0]
+	if len(list.Items) != 1 || x.Metadata[isle.OwnerLabel] != p.owner || x.Metadata[isle.RequestLabel] != key {
 		return isle.Instance{}, isle.ErrUnknown
 	}
-	return info(&list.Items[0], nil)
+	return info(x, nil)
 }
 
 // Delete removes the sandbox.
@@ -210,5 +218,6 @@ const (
 
 var errTooLong = fmt.Errorf("%w: the output exceeds 1 MiB", isle.ErrCommand)
 
-// BackendID identifies the control plane without disclosing its API key.
-func (p *Provider) BackendID() string { return "opensandbox:" + p.base }
+// BackendID identifies the control plane and the owner, within which requests
+// are found, without disclosing the API key.
+func (p *Provider) BackendID() string { return "opensandbox:" + p.base + "#" + p.owner }

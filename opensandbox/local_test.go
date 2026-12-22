@@ -15,7 +15,7 @@ func TestLocal(t *testing.T) {
 	if os.Getenv("ISLE_ORIGIN") == "" {
 		t.Skip("run sh local.sh go test -v -run TestLocal")
 	}
-	p, err := New(os.Getenv("ISLE_ORIGIN"), os.Getenv("OPENSANDBOX_SERVER_API_KEY"))
+	p, err := New(os.Getenv("ISLE_ORIGIN"), os.Getenv("OPENSANDBOX_SERVER_API_KEY"), "isle-test")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ OpenSSL, pull alpine:3.23 and opensandbox/execd:v1.1.0, then run
 write/read in /tmp/work. The script creates an authenticated loopback
 OpenSandbox 1.3.0 server with temporary SQLite state and removes it on exit.
 Run only against an isolated local Docker engine. If interrupted, check
-the atoll-request label and remove only your test instance. Cached images stay.
+the `isle-owner` label and remove only your test instance, whose owner is `isle-test`. Cached images stay.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/isle/cover.webp" alt="A pine and a red pennant stand on a small island above the waves." width="640"></p>
 
@@ -30,10 +30,18 @@ with a bridge network is for trusted local tests. Provider keys stay in the
 controller. Keep credentials out of images, tags, shell input and files.
 OpenSandbox Credential Vault is not enabled. Use Coffer for approved operations.
 
-`opensandbox.New(origin, key)` takes an origin without /v1. Use TLS outside loopback. See
+`opensandbox.New(origin, key, owner)` takes an origin without /v1. Use TLS outside loopback.
+The owner names your application, such as `atoll`. See
 [opensandbox/local_test.go](opensandbox/local_test.go) for a minimal example.
-Other adapters can reuse `HTTPClient`, `StatusError`, `ValidID` and
-`RequestLabel` from the root module.
+Other adapters can reuse `HTTPClient`, `StatusError`, `ValidID` and the label
+constants from the root module.
+
+Each sandbox carries three labels: `isle-owner` (the application),
+`isle-request` (the request ID) and `isle-template`. `FindByRequest` finds only
+the sandboxes of its own owner, so applications can share a server. When you
+clean up a shared server, select by `isle-owner` first and never delete by
+`isle-request` alone.
+
 Use a distinct provider request ID per allocation. ErrUnknown requires lookup
 by request ID before any decision. ErrMissing means absence at observation
 time. Deletion must be verified by Get. Never retry Create blindly.
@@ -51,6 +59,6 @@ the exit code, the stdout and the first 64 KiB of stderr; it matches
 ErrCommand, and `errors.AsType` retrieves it. Overflow returns ErrCommand.
 Truncated streams return ErrUnknown. Do not use text execution for binary
 files. A provider that implements `isle.Identifier` names its backend with
-`BackendID`, here the API origin.
+`BackendID`, here the API origin and the owner.
 It never contains the provider API key. Controllers must additionally
 distinguish separate accounts that share an endpoint.

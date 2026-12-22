@@ -15,7 +15,7 @@ import (
 func TestProvider(t *testing.T) {
 	ctx := t.Context()
 	base := "/v1/sandboxes"
-	record := `{"id":"one","status":{"state":"Running"},"metadata":{"atoll-request":"req"}}`
+	record := `{"id":"one","status":{"state":"Running"},"metadata":{"isle-owner":"app","isle-request":"req"}}`
 	created, removed := false, false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("OPEN-SANDBOX-API-KEY") != "key" {
@@ -32,13 +32,13 @@ func TestProvider(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&data) != nil {
 				t.Error("create")
 			}
-			if data["metadata"].(map[string]any)[tag] != "req" {
+			if data["metadata"].(map[string]any)[isle.RequestLabel] != "req" {
 				t.Error("tag")
 			}
 			fmt.Fprint(w, record)
 		case r.URL.Path == base && r.Method == "GET":
 			meta, _ := url.ParseQuery(r.URL.Query().Get("metadata"))
-			if meta.Get(tag) != "req" {
+			if meta.Get(isle.RequestLabel) != "req" {
 				t.Error("filter")
 			}
 			fmt.Fprintf(w, `{"items":[%s]}`, record)
@@ -53,7 +53,7 @@ func TestProvider(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	p, err := New(srv.URL, "key")
+	p, err := New(srv.URL, "key", "app")
 	if err != nil {
 		t.Fatal(err)
 	}

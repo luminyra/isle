@@ -38,7 +38,7 @@ func TestCommandStream(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			p, err := New(srv.URL, "test")
+			p, err := New(srv.URL, "test", "app")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +67,7 @@ func TestCommandError(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			p, err := New(srv.URL, "test")
+			p, err := New(srv.URL, "test", "app")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +83,7 @@ func TestCommandError(t *testing.T) {
 func TestErrorsKeepCause(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer srv.Close()
-	p, err := New(srv.URL, "test")
+	p, err := New(srv.URL, "test", "app")
 	if err != nil {
 		t.Fatal(err)
 	}

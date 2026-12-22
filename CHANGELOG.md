@@ -10,6 +10,32 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Identifier`, the interface of a provider that names its backend with `BackendID() string`. Controllers used to assert an anonymous interface, so an adapter with a misspelt method compiled and silently lost its identity; assert `var _ isle.Identifier = (*Provider)(nil)` instead, as opensandbox now does.
 
+- `TemplateLabel` and `OwnerLabel`, for adapters.
+
+### Changed
+
+- **Breaking:** the labels no longer carry atoll's name: `RequestLabel` is `isle-request` instead of `atoll-request`, and the template is under `isle-template` instead of `atoll-template`.
+- **Breaking:** opensandbox: `New(origin, key, owner)` takes the name of the application, such as `"atoll"`. The provider labels its sandboxes `isle-owner=<owner>` and `FindByRequest` finds only those. Before, the sandboxes of two applications on one server looked the same, so a cleanup by label could delete the other's.
+- **Breaking:** opensandbox: `BackendID` is `opensandbox:<origin>/v1#<owner>`, as requests are now found per owner. A controller that stored the old value sees another backend, which is right: it cannot find the old sandboxes.
+- opensandbox requires the next isle release, for the labels and `Identifier`.
+
+**Upgrading with running sandboxes.** This release neither finds nor recognizes sandboxes labelled by an earlier one: `FindByRequest` returns `ErrMissing` for them, and `Get` returns them with an empty `Request`. A missing result therefore proves nothing until they are gone:
+
+1. Stop admitting new work and let the *old* version release its sandboxes. atoll enforces this: it refuses to start with `ErrBackend` while leases of the old backend are active.
+2. List what is left on the server. `atoll-request` is a UUID on atoll's sandboxes and starts with `berth-` on berth's, so check the prefix before deleting on a shared server.
+
+   ```sh
+   page=1
+   while :; do
+     body=$(curl -fsS -H "OPEN-SANDBOX-API-KEY: $KEY" "$ORIGIN/v1/sandboxes?page=$page&pageSize=100") || break
+     printf '%s' "$body" | jq -r '.items[] | select(.metadata["atoll-request"]) | [.id, .status.state, .metadata["atoll-request"]] | @tsv'
+     printf '%s' "$body" | jq -e .pagination.hasNextPage >/dev/null || break
+     page=$((page + 1))
+   done
+   ```
+
+3. Upgrade once the list holds none of yours. OpenSandbox also deletes each sandbox when its timeout ends, so waiting out the longest lifetime (atoll's `leases.ttl`, one hour for berth) empties it too.
+
 ### Removed
 
 - **Breaking:** remove the interfaces `Files`, `Snapshots` and `Pauser` and the fields `Files`, `Snapshots` and `Pause` of `Capabilities`. No adapter ever implemented them and no controller used them. Drop the fields from `Spec.Require`; a program that needs such a feature declares the interface itself. A controller that hashes `Spec.Require`, as atoll does for its template revision, gets a new hash.

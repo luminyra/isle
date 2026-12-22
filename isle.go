@@ -143,9 +143,18 @@ func (s Spec) Validate(c Capabilities) error {
 	return nil
 }
 
-// RequestLabel is the metadata key under which adapters store Spec.Request,
-// so that FindByRequest can locate an instance after a lost response.
-const RequestLabel = "atoll-request"
+// The metadata keys under which adapters label the instances they create.
+const (
+	// RequestLabel holds Spec.Request, so that FindByRequest can locate an
+	// instance after a lost response.
+	RequestLabel = "isle-request"
+	// TemplateLabel holds Spec.Template.
+	TemplateLabel = "isle-template"
+	// OwnerLabel holds the name of the application that created the
+	// instance. FindByRequest finds only the instances of its own owner, and
+	// whoever cleans up a shared provider must check it before deleting.
+	OwnerLabel = "isle-owner"
+)
 
 // ValidID reports whether id is acceptable as a request, template or
 // instance ID: 1 to 80 ASCII letters, digits, underscores or hyphens.
