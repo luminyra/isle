@@ -58,7 +58,7 @@ func TestProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := isle.Spec{Request: "req", Template: "v1", Image: "demo", CPU: 1, MemoryMiB: 256, Expires: time.Now().Add(time.Minute)}
-	for _, r := range []isle.Capabilities{{Network: "deny"}, {Isolation: "dedicated"}, {Snapshots: true}} {
+	for _, r := range []isle.Capabilities{{Network: "deny"}, {Isolation: "dedicated"}} {
 		spec.Require = r
 		if _, err := p.Create(ctx, spec); err != isle.ErrUnsupported {
 			t.Fatal(err)

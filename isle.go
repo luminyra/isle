@@ -72,10 +72,9 @@ type Capabilities struct {
 	Isolation string
 	// Network is the enforced network policy; empty when none is enforced.
 	Network string
-	// Commands, Files, Snapshots, Pause and AutoDelete report support for
-	// [Executor], [Files], [Snapshots], [Pauser] and deletion by the
-	// provider after the instance expires.
-	Commands, Files, Snapshots, Pause, AutoDelete bool
+	// Commands and AutoDelete report support for [Executor] and deletion by
+	// the provider after the instance expires.
+	Commands, AutoDelete bool
 }
 
 // Spec describes an instance to create.
@@ -117,21 +116,12 @@ type Executor interface {
 	Exec(context.Context, string, string) (string, error)
 }
 
-// Files reads and writes files in an instance, given its ID and a path.
-type Files interface {
-	Read(context.Context, string, string) ([]byte, error)
-	Write(context.Context, string, string, []byte) error
-}
-
-// Snapshots saves an instance, given its ID, and returns the snapshot's ID.
-type Snapshots interface {
-	Snapshot(context.Context, string) (string, error)
-}
-
-// Pauser pauses and resumes an instance, given its ID.
-type Pauser interface {
-	Pause(context.Context, string) error
-	Resume(context.Context, string) error
+// Identifier names the backend that a provider finds its instances in, without
+// secrets. A controller stores the name with its allocations, so that after a
+// configuration change it does not take instances it can no longer find for
+// absent ones.
+type Identifier interface {
+	BackendID() string
 }
 
 // Validate checks the specification, returning ErrInvalid, and that c has
@@ -147,9 +137,6 @@ func (s Spec) Validate(c Capabilities) error {
 	case r.Isolation != "" && r.Isolation != c.Isolation,
 		r.Network != "" && r.Network != c.Network,
 		r.Commands && !c.Commands,
-		r.Files && !c.Files,
-		r.Snapshots && !c.Snapshots,
-		r.Pause && !c.Pause,
 		r.AutoDelete && !c.AutoDelete:
 		return ErrUnsupported
 	}

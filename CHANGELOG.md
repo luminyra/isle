@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Identifier`, the interface of a provider that names its backend with `BackendID() string`. Controllers used to assert an anonymous interface, so an adapter with a misspelt method compiled and silently lost its identity; assert `var _ isle.Identifier = (*Provider)(nil)` instead, as opensandbox now does.
+
+### Removed
+
+- **Breaking:** remove the interfaces `Files`, `Snapshots` and `Pauser` and the fields `Files`, `Snapshots` and `Pause` of `Capabilities`. No adapter ever implemented them and no controller used them. Drop the fields from `Spec.Require`; a program that needs such a feature declares the interface itself. A controller that hashes `Spec.Require`, as atoll does for its template revision, gets a new hash.
+
 ## [opensandbox 0.2.1] - 2026-12-21
 
 Released as `opensandbox/v0.2.1`.

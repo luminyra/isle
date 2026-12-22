@@ -24,8 +24,8 @@ Run <code>cd opensandbox && go test -v -run TestProvider</code> to follow this e
 
 <p align="center"><a href="https://images.luminyra.dev/luminyra/github/isle/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/isle/demo.webp" alt="Both mock providers create running instance one for request req. Looking up the request finds the same instance. After deletion, Get returns ErrMissing." width="760"></a></p>
 
-The adapter does not advertise native file transfers, snapshots, pause or enforced
-network restrictions. Reject templates requiring those features. A container
+The adapter offers no native file transfers, snapshots or pause, and does not
+advertise enforced network restrictions: it rejects templates that require them. A container
 with a bridge network is for trusted local tests. Provider keys stay in the
 controller. Keep credentials out of images, tags, shell input and files.
 OpenSandbox Credential Vault is not enabled. Use Coffer for approved operations.
@@ -50,6 +50,7 @@ inserted separators. A nonzero exit returns an `*isle.CommandError` with
 the exit code, the stdout and the first 64 KiB of stderr; it matches
 ErrCommand, and `errors.AsType` retrieves it. Overflow returns ErrCommand.
 Truncated streams return ErrUnknown. Do not use text execution for binary
-files. BackendID identifies the API origin.
+files. A provider that implements `isle.Identifier` names its backend with
+`BackendID`, here the API origin.
 It never contains the provider API key. Controllers must additionally
 distinguish separate accounts that share an endpoint.

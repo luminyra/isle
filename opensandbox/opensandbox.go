@@ -1,5 +1,5 @@
-// Package opensandbox implements isle.Provider and isle.Executor on an
-// OpenSandbox server with the official OpenSandbox Go SDK.
+// Package opensandbox implements isle.Provider, isle.Executor and
+// isle.Identifier on an OpenSandbox server with the official OpenSandbox Go SDK.
 package opensandbox
 
 import (
@@ -34,8 +34,9 @@ func New(origin, key string) (*Provider, error) {
 }
 
 var (
-	_ isle.Provider = (*Provider)(nil)
-	_ isle.Executor = (*Provider)(nil)
+	_ isle.Provider   = (*Provider)(nil)
+	_ isle.Executor   = (*Provider)(nil)
+	_ isle.Identifier = (*Provider)(nil)
 )
 
 // Capabilities reports a container with foreground commands that the server
