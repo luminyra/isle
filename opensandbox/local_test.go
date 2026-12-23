@@ -198,8 +198,8 @@ func TestLocalCommands(t *testing.T) {
 			t.Errorf("a long output from %d: %d bytes, %v", offset, len(b), err)
 		}
 	}
-	if err := p.Remove(ctx, x.ID, "/tmp/"+cmd+".output"); err != nil {
-		t.Error("the output is not where Output looks:", err)
+	if err := p.Remove(ctx, x.ID, "/tmp/opensandbox-execd/"+cmd+".output"); err != nil {
+		t.Error(err)
 	}
 
 	// Files.
