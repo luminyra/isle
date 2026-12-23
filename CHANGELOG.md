@@ -6,6 +6,24 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Commander`: commands that run in the background. Start one, read its output from a byte offset, ask for its exit code, cancel it with its children.
+- `Files`: upload, download, list and remove files of any content.
+- `Extender`: give a sandbox a later expiry.
+- `Egress` in `Spec` and `EgressChecker`: which networks a sandbox may reach, and whether that is in effect. `ErrUnenforced` says it is not, or that nobody can tell; delete the sandbox then. `Internal()` lists the private, loopback, link-local, metadata, shared, multicast and reserved networks of IPv4 and IPv6 to deny.
+- `Spec.Env` and `Spec.DiskMiB`. A backend may accept a disk limit and not enforce it.
+- `Versioner`: the version of the backend, to tell when it changed.
+- `Capabilities` say whether a provider has background commands, files, extension and egress policies.
+- opensandbox: all of the above. `WithIsolation("kata")` states how the server isolates its sandboxes, which its API does not report.
+
+### Changed
+
+- opensandbox: a sandbox runs until the server deletes it at its expiry. It used to run `sleep` for its original lifetime, so an extended one would have ended early.
+- opensandbox: names of environment variables that start with `OPENSANDBOX_` or `EXECD_` are refused, because the server passes some of them to the egress sidecar.
+- opensandbox: `local.sh` runs the server with `dns+nft` egress and publishes sandbox ports on loopback only.
+- opensandbox requires the isle release with the contracts above.
+
 ## [opensandbox 0.3.0] - 2026-12-23
 
 Released as `opensandbox/v0.3.0`.
