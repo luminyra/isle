@@ -12,7 +12,7 @@ export OPENSANDBOX_SERVER_API_KEY=$(openssl rand -hex 32)
 port=$(python3 -c 'import socket; s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 export ISLE_ORIGIN="http://127.0.0.1:$port"
 export DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
-sed -e "s/^port = 8080/port = $port/" -e 's/^resolve_internal = true/resolve_internal = false/' -e "s|^path = .*|path = \"$tmp/runtime.db\"|" "$tmp/base.toml" >"$tmp/server.toml"
+sed -e 's/^mode = "dns"/mode = "dns+nft"/' -e 's/^# publish_host = .*/publish_host = "127.0.0.1"/' -e "s/^port = 8080/port = $port/" -e 's/^resolve_internal = true/resolve_internal = false/' -e "s|^path = .*|path = \"$tmp/runtime.db\"|" "$tmp/base.toml" >"$tmp/server.toml"
 uvx opensandbox-server@1.3.0 --config "$tmp/server.toml" >"$tmp/log" 2>&1 &
 pid=$!
 for i in $(seq 1 60); do

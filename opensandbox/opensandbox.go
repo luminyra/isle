@@ -3,6 +3,7 @@
 package opensandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,15 +22,26 @@ type Provider struct {
 	api       *osb.LifecycleClient
 	base, key string
 	owner     string
-	http      *http.Client
+	isolation string
+	// http bounds each call and what it reads; transfer bounds neither, for
+	// the content of files, which callers bound.
+	http, transfer *http.Client
 }
+
+// Option configures a [Provider].
+type Option func(*Provider)
+
+// WithIsolation names the boundary that the server's runtime gives, which the
+// server does not tell: "container", the default, for runc, or a name of the
+// operator's choice, such as "kata", for a server with a secure runtime.
+func WithIsolation(kind string) Option { return func(p *Provider) { p.isolation = kind } }
 
 // New returns a provider for the server at origin, given without /v1, and
 // its API key. Use HTTPS outside loopback. The owner names the application,
 // such as "atoll": the provider labels the sandboxes it creates with it and
 // finds only those, so that applications can share a server. An owner that
 // isle.ValidID rejects returns isle.ErrInvalid.
-func New(origin, key, owner string) (*Provider, error) {
+func New(origin, key, owner string, opts ...Option) (*Provider, error) {
 	h, err := isle.HTTPClient(origin, key)
 	if err != nil {
 		return nil, err
@@ -37,19 +49,33 @@ func New(origin, key, owner string) (*Provider, error) {
 	if !isle.ValidID(owner) {
 		return nil, isle.ErrInvalid
 	}
-	return &Provider{osb.NewLifecycleClient(origin+"/v1", key, osb.WithHTTPClient(h)), origin + "/v1", key, owner, h}, nil
+	transfer := &http.Client{CheckRedirect: h.CheckRedirect, Transport: h.Transport}
+	h.Transport = bounded{cmp.Or(h.Transport, http.DefaultTransport)}
+	p := &Provider{
+		api: osb.NewLifecycleClient(origin+"/v1", key, osb.WithHTTPClient(h)), base: origin + "/v1", key: key,
+		owner: owner, isolation: "container", http: h, transfer: transfer,
+	}
+	for _, o := range opts {
+		o(p)
+	}
+	return p, nil
 }
 
 var (
-	_ isle.Provider   = (*Provider)(nil)
-	_ isle.Executor   = (*Provider)(nil)
-	_ isle.Identifier = (*Provider)(nil)
+	_ isle.Provider      = (*Provider)(nil)
+	_ isle.Executor      = (*Provider)(nil)
+	_ isle.Identifier    = (*Provider)(nil)
+	_ isle.Commander     = (*Provider)(nil)
+	_ isle.Files         = (*Provider)(nil)
+	_ isle.Extender      = (*Provider)(nil)
+	_ isle.EgressChecker = (*Provider)(nil)
+	_ isle.Versioner     = (*Provider)(nil)
 )
 
-// Capabilities reports a container with foreground commands that the server
-// deletes after its timeout.
-func (*Provider) Capabilities(context.Context) (isle.Capabilities, error) {
-	return isle.Capabilities{Isolation: "container", Commands: true, AutoDelete: true}, nil
+// Capabilities reports what the adapter supports. Whether the server enforces
+// a network policy shows only on an instance: see [Provider.CheckEgress].
+func (p *Provider) Capabilities(context.Context) (isle.Capabilities, error) {
+	return isle.Capabilities{Isolation: p.isolation, Commands: true, AutoDelete: true, Background: true, Files: true, Extend: true, Egress: true}, nil
 }
 
 func classify(err error) error {
@@ -94,10 +120,21 @@ func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, erro
 	if err := s.Validate(caps); err != nil {
 		return isle.Instance{}, err
 	}
+	if reserved(s.Env) {
+		return isle.Instance{}, isle.ErrInvalid
+	}
 	timeout := int(time.Until(s.Expires)/time.Second) + 1
+	limits := osb.ResourceLimits{"cpu": strconv.Itoa(s.CPU), "memory": strconv.Itoa(s.MemoryMiB) + "Mi"}
+	if s.DiskMiB > 0 {
+		limits["disk"] = strconv.Itoa(s.DiskMiB) + "Mi"
+	}
 	return info(p.api.CreateSandbox(ctx, osb.CreateSandboxRequest{
-		Image: &osb.ImageSpec{URI: s.Image}, Entrypoint: []string{"/bin/sh", "-c", "sleep " + strconv.Itoa(timeout)},
-		ResourceLimits: osb.ResourceLimits{"cpu": strconv.Itoa(s.CPU), "memory": strconv.Itoa(s.MemoryMiB) + "Mi"},
+		// The container outlives any timeout, as Extend moves it: the server
+		// deletes the sandbox.
+		Image: &osb.ImageSpec{URI: s.Image}, Entrypoint: []string{"/bin/sh", "-c", "while :; do sleep 3600; done"},
+		ResourceLimits: limits,
+		Env:            s.Env,
+		NetworkPolicy:  policy(s.Egress),
 		Timeout:        &timeout,
 		Metadata:       map[string]string{isle.OwnerLabel: p.owner, isle.RequestLabel: s.Request, isle.TemplateLabel: s.Template},
 	}))
