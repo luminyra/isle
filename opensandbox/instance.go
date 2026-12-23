@@ -240,15 +240,15 @@ func (p *Provider) Status(ctx context.Context, id, command string) (isle.Command
 
 // Output reads the command's output, standard output and error as one.
 //
-// The agent answers /command/{id}/logs with all that follows the offset, which
-// it reads into the sandbox's memory: asking for one byte of a long output can
-// end the sandbox. So Output asks for a range of the file that the agent
-// writes the output to, and for the logs only when that file is elsewhere.
+// The agent answers /command/{id}/logs with megabytes of what follows the
+// offset, which it reads into the sandbox's memory. So Output asks for a range
+// of the file that the agent, since release-1.3.0, writes the output to, and
+// for the logs only when that file is elsewhere.
 func (p *Provider) Output(ctx context.Context, id, command string, offset int64, limit int) ([]byte, error) {
 	if !isle.ValidID(id) || !isle.ValidID(command) || offset < 0 || limit < 1 {
 		return nil, isle.ErrInvalid
 	}
-	name := url.QueryEscape("/tmp/" + command + ".output")
+	name := url.QueryEscape("/tmp/opensandbox-execd/" + command + ".output")
 	status, b, err := p.read(ctx, id, "/files/download?path="+name, fmt.Sprintf("bytes=%d-%d", offset, offset+int64(limit)-1), limit)
 	if err != nil || status == http.StatusPartialContent {
 		return b, err
@@ -256,19 +256,46 @@ func (p *Provider) Output(ctx context.Context, id, command string, offset int64,
 	if status == http.StatusRequestedRangeNotSatisfiable {
 		return nil, nil
 	}
-	status, b, err = p.read(ctx, id, "/command/"+url.PathEscape(command)+"/logs?cursor="+strconv.FormatInt(offset, 10), "", limit)
-	if err == nil && status != http.StatusOK {
-		return nil, isle.StatusError(status)
-	}
-	return b, err
+	return p.logs(ctx, id, command, offset, limit)
 }
 
-// read asks the agent and returns no more than limit bytes of the answer,
-// where the SDK reads up to 16 MiB.
-func (p *Provider) read(ctx context.Context, id, path, byteRange string, limit int) (int, []byte, error) {
+// logs reads the output from the agent's logs. The agent takes an offset past
+// the end for the end, and then answers with what the command prints while it
+// looks. Only the end of the answer is known, so its length says where it
+// starts.
+func (p *Provider) logs(ctx context.Context, id, command string, offset int64, limit int) ([]byte, error) {
+	res, err := p.get(ctx, id, "/command/"+url.PathEscape(command)+"/logs?cursor="+strconv.FormatInt(offset, 10), "")
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, isle.StatusError(res.StatusCode)
+	}
+	end, err := strconv.ParseInt(res.Header.Get(tailHeader), 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the agent does not say where the output ends", isle.ErrUnknown)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)))
+	if err != nil {
+		return nil, classify(err)
+	}
+	rest, err := io.Copy(io.Discard, res.Body)
+	if err != nil {
+		return nil, classify(err)
+	}
+	early := offset - (end - int64(len(b)) - rest)
+	return b[min(max(early, 0), int64(len(b))):], nil
+}
+
+// tailHeader says how far into the output the agent's answer goes.
+const tailHeader = "EXECD-COMMANDS-TAIL-CURSOR"
+
+// get asks the agent.
+func (p *Provider) get(ctx context.Context, id, path, byteRange string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.proxy(id)+path, nil)
 	if err != nil {
-		return 0, nil, isle.ErrInvalid
+		return nil, isle.ErrInvalid
 	}
 	req.Header.Set(keyHeader, p.key)
 	if byteRange != "" {
@@ -276,7 +303,17 @@ func (p *Provider) read(ctx context.Context, id, path, byteRange string, limit i
 	}
 	res, err := p.http.Do(req)
 	if err != nil {
-		return 0, nil, classify(err)
+		return nil, classify(err)
+	}
+	return res, nil
+}
+
+// read asks the agent and returns no more than limit bytes of the answer,
+// where the SDK reads up to 16 MiB.
+func (p *Provider) read(ctx context.Context, id, path, byteRange string, limit int) (int, []byte, error) {
+	res, err := p.get(ctx, id, path, byteRange)
+	if err != nil {
+		return 0, nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {

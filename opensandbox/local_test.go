@@ -97,6 +97,26 @@ func TestLocalCommands(t *testing.T) {
 	if out != "a b\nc'd\n/tmp\n" || s.Exit != 3 || s.Started.IsZero() || s.Finished.Before(s.Started) {
 		t.Errorf("%q %+v", out, s)
 	}
+	// Past the end there is nothing, however fast the command prints, and a
+	// part of the output is that part.
+	fast, err := p.Start(ctx, x.ID, isle.Command{Line: "while :; do echo 0123456; done", Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if b, err := p.Output(ctx, x.ID, fast, 1<<40, 1); err != nil || len(b) != 0 {
+			t.Fatalf("%q past the end, %v", b, err)
+		}
+	}
+	if b, err := p.Output(ctx, x.ID, fast, 8, 8); err != nil || string(b) != "0123456\n" {
+		t.Errorf("%q, %v", b, err)
+	}
+	if err := p.Cancel(ctx, x.ID, fast); err != nil {
+		t.Error(err)
+	}
+	if out, _ := run(t, p, x.ID, isle.Command{Line: "ls /tmp/opensandbox-execd/" + fast + ".output"}); !strings.HasSuffix(out, fast+".output\n") {
+		t.Errorf("the agent keeps its output elsewhere: %s", out)
+	}
 	// Docker keeps neither the command nor what else its agent is sent.
 	run(t, p, x.ID, isle.Command{Line: "echo marker-in-a-command; wget -qO- --post-data=marker-in-a-request http://127.0.0.1:44772/command; true"})
 	if logs, err := exec.CommandContext(ctx, "docker", "logs", "sandbox-"+x.ID).CombinedOutput(); err != nil || strings.Contains(string(logs), "marker") {

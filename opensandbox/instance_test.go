@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -196,6 +197,7 @@ func TestOutput(t *testing.T) {
 		{"nothing yet", 416, 0, "", nil, 5, 3},
 		{"a file elsewhere", 404, 200, "lo", nil, 3, 9},
 		{"no ranges", 200, 200, "lo", nil, 3, 9},
+		{"past the end, while it prints", 404, 200, "", nil, 99, 9},
 		{"no such command", 404, 404, "", isle.ErrMissing, 0, 9},
 		{"no agent", 502, 502, "", isle.ErrUnknown, 0, 9},
 	} {
@@ -203,7 +205,7 @@ func TestOutput(t *testing.T) {
 			const all = "hello"
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/files/download"):
-				if r.URL.Query().Get("path") != "/tmp/c1.output" || r.Header.Get("Range") != fmt.Sprintf("bytes=%d-%d", tc.offset, tc.offset+tc.limit-1) {
+				if r.URL.Query().Get("path") != "/tmp/opensandbox-execd/c1.output" || r.Header.Get("Range") != fmt.Sprintf("bytes=%d-%d", tc.offset, tc.offset+tc.limit-1) {
 					t.Errorf("%s: %s %s", tc.name, r.URL, r.Header.Get("Range"))
 				}
 				w.WriteHeader(tc.file)
@@ -213,9 +215,11 @@ func TestOutput(t *testing.T) {
 					fmt.Fprint(w, "wrong")
 				}
 			case strings.HasSuffix(r.URL.Path, "/command/c1/logs"):
+				w.Header().Set("EXECD-COMMANDS-TAIL-CURSOR", strconv.Itoa(len(all)))
 				w.WriteHeader(tc.logs)
 				if tc.logs == 200 {
-					fmt.Fprint(w, all[tc.offset:])
+					// The agent takes an offset past the end for the end.
+					fmt.Fprint(w, all[min(tc.offset, len(all)-3):])
 				}
 			default:
 				t.Errorf("%s: %s", tc.name, r.URL)
