@@ -138,8 +138,12 @@ func TestLocalCommands(t *testing.T) {
 	if err != nil || string(got) != body {
 		t.Errorf("downloaded %d of %d bytes, %v", len(got), len(body), err)
 	}
+	run(t, p, x.ID, isle.Command{Line: "chmod 751 '/work/a dir/文件'"})
 	if err := p.Upload(ctx, x.ID, "/work/a dir/文件", strings.NewReader("short")); err != nil {
 		t.Fatal(err)
+	}
+	if out, _ := run(t, p, x.ID, isle.Command{Line: "stat -c %a '/work/a dir/文件'"}); out != "751\n" {
+		t.Errorf("replacing a file made its mode %q", out)
 	}
 	list, err := p.List(ctx, x.ID, "/work")
 	if err != nil || len(list) != 1 || !list[0].Dir || list[0].Path != "/work/a dir" {

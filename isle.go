@@ -264,9 +264,9 @@ type FileInfo struct {
 
 // Files reads and writes files of an instance by their absolute paths.
 type Files interface {
-	// Upload writes a file, replacing one that exists and making its parent
-	// directories. A reader that fails, or a canceled context, can leave a
-	// part of it.
+	// Upload writes a file and makes its parent directories. Of a file that
+	// exists it replaces the content alone. A reader that fails, or a
+	// canceled context, can leave a part of it.
 	Upload(ctx context.Context, id, path string, r io.Reader) error
 	// Download returns the content of a file, which the caller bounds and
 	// closes.

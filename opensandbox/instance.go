@@ -271,7 +271,13 @@ func (p *Provider) Upload(ctx context.Context, id, path string, r io.Reader) err
 	if !isle.ValidID(id) || !isle.ValidPath(path) || path == "/" || r == nil {
 		return isle.ErrInvalid
 	}
-	return classify(p.agent(id, p.transfer).UploadFile(ctx, r, osb.UploadFileOptions{Metadata: osb.FileMetadata{Path: path, Mode: 644}}))
+	// The agent sets the mode it is given, also of a file that exists: a
+	// script must stay executable.
+	mode := 644
+	if have, err := p.agent(id, p.http).GetFileInfo(ctx, path); err == nil && have[path].Mode != 0 {
+		mode = have[path].Mode
+	}
+	return classify(p.agent(id, p.transfer).UploadFile(ctx, r, osb.UploadFileOptions{Metadata: osb.FileMetadata{Path: path, Mode: mode}}))
 }
 
 // Download returns a file's content.
