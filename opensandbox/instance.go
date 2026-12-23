@@ -171,7 +171,7 @@ func (p *Provider) Start(ctx context.Context, id string, c isle.Command) (string
 	}
 	var command string
 	err := p.agent(id, p.http).RunCommand(ctx, osb.RunCommandRequest{
-		Command: c.Line, Cwd: c.Dir, Envs: c.Env, Background: true, Timeout: c.Timeout.Milliseconds(),
+		Command: expendable + c.Line, Cwd: c.Dir, Envs: c.Env, Background: true, Timeout: c.Timeout.Milliseconds(),
 	}, func(ev osb.StreamEvent) error {
 		var msg struct{ Type, Text string }
 		if err := json.Unmarshal([]byte(ev.Data), &msg); err != nil {
@@ -196,6 +196,10 @@ func (p *Provider) Start(ctx context.Context, id string, c isle.Command) (string
 	}
 	return "", fmt.Errorf("%w: the command has no ID", isle.ErrUnknown)
 }
+
+// expendable has the kernel end the command, not the sandbox's first process
+// and with it the sandbox, when they run out of memory.
+const expendable = "{ echo 1000 >/proc/self/oom_score_adj; } 2>/dev/null\n"
 
 // errNotStarted is a command the agent could not start, such as one with a
 // working directory that does not exist.

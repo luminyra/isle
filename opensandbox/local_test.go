@@ -148,6 +148,13 @@ func TestLocalCommands(t *testing.T) {
 		t.Errorf("%s connections are open", out)
 	}
 
+	// More memory than the sandbox has ends the command alone.
+	for range 5 {
+		if _, s := run(t, p, x.ID, isle.Command{Line: "head -c 300m /dev/zero | tail -n 1 >/dev/null"}); s.Exit != 137 && s.Exit != -1 {
+			t.Errorf("too much memory: %+v", s)
+		}
+	}
+
 	// More output than the sandbox has memory.
 	if cmd, err = p.Start(ctx, x.ID, isle.Command{Line: "head -c 300000000 /dev/zero", Timeout: time.Minute}); err != nil {
 		t.Fatal(err)
