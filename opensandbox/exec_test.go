@@ -22,6 +22,7 @@ func TestCommandStream(t *testing.T) {
 	}{
 		{"lines", []string{"one", "two"}, "0", "one\ntwo", nil},
 		{"empty", []string{"一", "", "二"}, "0", "一\n\n二", nil},
+		{"whole lines", []string{"one\n", "\n", "two\n"}, "0", "one\n\ntwo", nil},
 		{"newline", []string{"a\n", "b\r", "c"}, "0", "a\nb\rc", nil},
 		{"nonzero", nil, "1", "", isle.ErrCommand},
 		{"cut", []string{"partial"}, "", "", isle.ErrUnknown},

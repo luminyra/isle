@@ -176,7 +176,8 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	return classify(p.api.DeleteSandbox(ctx, id))
 }
 
-// Exec runs a shell command in the sandbox and returns its standard output.
+// Exec runs a shell command in the sandbox and returns its standard output,
+// without the newline at its end.
 // A command that exits with a nonzero code returns an *isle.CommandError.
 func (p *Provider) Exec(ctx context.Context, id, command string) (string, error) {
 	if !isle.ValidID(id) || command == "" {
@@ -234,17 +235,19 @@ func (p *Provider) Exec(ctx context.Context, id, command string) (string, error)
 		}
 		return nil
 	})
+	// Agents before release-1.3.0 leave out the newline that ends a line.
+	stdout := strings.TrimSuffix(out.String(), "\n")
 	switch {
 	case errors.Is(err, errTooLong):
 		return "", err
 	case failed:
-		return "", &isle.CommandError{Exit: exit, Stdout: out.String(), Stderr: stderr.String()}
+		return "", &isle.CommandError{Exit: exit, Stdout: stdout, Stderr: stderr.String()}
 	case err != nil:
 		return "", fmt.Errorf("%w: %w", isle.ErrUnknown, err)
 	case !done:
 		return "", fmt.Errorf("%w: the output stream ended before the command did", isle.ErrUnknown)
 	}
-	return out.String(), nil
+	return stdout, nil
 }
 
 // Output limits of Exec.

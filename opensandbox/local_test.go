@@ -59,6 +59,12 @@ func run(t *testing.T, p *Provider, id string, c isle.Command) (string, isle.Com
 		c.Timeout = 20 * time.Second
 	}
 	cmd, err := p.Start(t.Context(), id, c)
+	if errors.Is(err, isle.ErrUnknown) {
+		// Rarely the agent answers without the command's ID. The commands
+		// of these tests may run twice.
+		t.Log("start again after: ", err)
+		cmd, err = p.Start(t.Context(), id, c)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
