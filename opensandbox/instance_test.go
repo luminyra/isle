@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -115,11 +116,70 @@ func TestAnswersAreBounded(t *testing.T) {
 			}
 		}
 	})
-	if _, err := p.List(t.Context(), "one", "/"); !errors.Is(err, isle.ErrUnknown) {
+	if _, err := p.List(t.Context(), "one", "/"); !errors.Is(err, isle.ErrTooLarge) {
 		t.Errorf("list: %v", err)
 	}
 	if b, err := p.Output(t.Context(), "one", "c", 0, 100); err != nil || len(b) != 100 {
 		t.Errorf("%d bytes, %v", len(b), err)
+	}
+}
+
+// The text of a listing is bounded, and what it takes once decoded too.
+func TestListing(t *testing.T) {
+	entries := func(n int) string { return "[" + strings.TrimSuffix(strings.Repeat("{},", n), ",") + "]" }
+	for _, tc := range []struct {
+		name, body string
+		n          int
+		err        error
+	}{
+		{"nothing", `[]`, 0, nil},
+		{"null", `null`, 0, nil},
+		{"a file", `[{"path":"/a","type":"file","size":3,"mode":644}]`, 1, nil},
+		{"as many as allowed", entries(maxEntries), maxEntries, nil},
+		{"one more", entries(maxEntries + 1), 0, isle.ErrTooLarge},
+		{"a long name", `[{"path":"` + strings.Repeat("x", maxListing) + `"}]`, 0, isle.ErrTooLarge},
+		{"cut off", `[{"path":"/a"}`, 0, isle.ErrUnknown},
+		{"another kind", `{"path":"/a"}`, 0, isle.ErrUnknown},
+	} {
+		p := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/directories/list") || r.URL.Query().Get("path") != "/a b" {
+				t.Errorf("%s: %s", tc.name, r.URL)
+			}
+			fmt.Fprint(w, tc.body)
+		})
+		if list, err := p.List(t.Context(), "one", "/a b"); !errors.Is(err, tc.err) || len(list) != tc.n {
+			t.Errorf("%s: %d entries, %v", tc.name, len(list), err)
+		}
+	}
+	allocated := testing.Benchmark(func(b *testing.B) {
+		p := serve(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, entries(350_000)) })
+		for b.Loop() {
+			_, _ = p.List(t.Context(), "one", "/")
+		}
+	}).AllocedBytesPerOp()
+	if allocated > 32<<20 {
+		t.Errorf("a forged listing takes %d MiB", allocated>>20)
+	}
+}
+
+// An upload keeps the mode of a file, whatever the agent says about it.
+func TestUploadMode(t *testing.T) {
+	for info, want := range map[string]string{
+		`{"/a":{"path":"/a","mode":755}}`: `"mode":755`,
+		`{}`:                              `"mode":644`,
+		`{"/a":"` + strings.Repeat("x", maxListing) + `"}`: `"mode":644`,
+	} {
+		var sent []byte
+		p := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/files/info") {
+				fmt.Fprint(w, info)
+				return
+			}
+			sent, _ = io.ReadAll(r.Body)
+		})
+		if err := p.Upload(t.Context(), "one", "/a", strings.NewReader("content")); err != nil || !strings.Contains(string(sent), want) {
+			t.Errorf("%.40s: %v, sent %s", info, err, sent)
+		}
 	}
 }
 

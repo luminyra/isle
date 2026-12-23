@@ -37,7 +37,11 @@ type Option func(*Provider)
 func WithIsolation(kind string) Option { return func(p *Provider) { p.isolation = kind } }
 
 // New returns a provider for the server at origin, given without /v1, and
-// its API key. Use HTTPS outside loopback. The owner names the application,
+// its API key. Keep the server on loopback: its proxy to the sandboxes checks
+// no key, so whoever reaches it runs commands in every sandbox whose ID they
+// know. For a server elsewhere, put a proxy in front that checks the
+// OPEN-SANDBOX-API-KEY header, which every request carries, or client
+// certificates, and use HTTPS. The owner names the application,
 // such as "atoll": the provider labels the sandboxes it creates with it and
 // finds only those, so that applications can share a server. An owner that
 // isle.ValidID rejects returns isle.ErrInvalid.

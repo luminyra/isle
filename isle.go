@@ -38,7 +38,10 @@ var (
 	// policy it was created with, or that the provider cannot tell. Do not
 	// let anything run in it: delete it.
 	ErrUnenforced = errors.New("isle: network policy not enforced")
-	validID       = regexp.MustCompile("^[a-zA-Z0-9_-]{1,80}$")
+	// ErrTooLarge reports an answer longer than the adapter reads, such as
+	// the listing of a huge directory.
+	ErrTooLarge = errors.New("isle: answer too large")
+	validID     = regexp.MustCompile("^[a-zA-Z0-9_-]{1,80}$")
 )
 
 // CommandError is a command that ran and exited with a nonzero code. It
@@ -273,7 +276,7 @@ type Files interface {
 	// closes.
 	Download(ctx context.Context, id, path string) (io.ReadCloser, error)
 	// List returns what a directory holds, without its subdirectories'
-	// content.
+	// content, or ErrTooLarge.
 	List(ctx context.Context, id, dir string) ([]FileInfo, error)
 	// Remove deletes a file.
 	Remove(ctx context.Context, id, path string) error

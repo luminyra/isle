@@ -1,6 +1,7 @@
 package opensandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,13 @@ import (
 // where whatever runs as root can answer in the server agent's place.
 const maxBody = 16 << 20
 
+// A listing of files takes far more memory than its text, and the text is
+// the sandbox's word: these bound one.
+const (
+	maxListing = 1 << 20
+	maxEntries = 5000
+)
+
 // bounded fails the reading of a longer answer than maxBody.
 type bounded struct{ next http.RoundTripper }
 
@@ -31,8 +39,11 @@ func (b bounded) RoundTrip(r *http.Request) (*http.Response, error) {
 	return res, err
 }
 
-// agent is the client of the agent inside the sandbox, through the server,
-// which checks the key. The agent's own port has no authentication on Docker.
+// agent is the client of the agent inside the sandbox, through the server.
+// Neither checks the key: the server's proxy lets anyone through who knows a
+// sandbox's ID, and the agent's own port has no authentication on Docker. The
+// key is sent all the same, so that a proxy in front of the server can check
+// it.
 func (p *Provider) agent(id string, h *http.Client) *osb.ExecdClient {
 	return osb.NewExecdClient(p.proxy(id), "", osb.WithHTTPClient(h), osb.WithHeaders(map[string]string{keyHeader: p.key}))
 }
@@ -302,8 +313,8 @@ func (p *Provider) Upload(ctx context.Context, id, path string, r io.Reader) err
 	// The agent sets the mode it is given, also of a file that exists: a
 	// script must stay executable.
 	mode := 644
-	if have, err := p.agent(id, p.http).GetFileInfo(ctx, path); err == nil && have[path].Mode != 0 {
-		mode = have[path].Mode
+	if have, err := p.mode(ctx, id, path); err == nil && have != 0 {
+		mode = have
 	}
 	return classify(p.agent(id, p.transfer).UploadFile(ctx, r, osb.UploadFileOptions{Metadata: osb.FileMetadata{Path: path, Mode: mode}}))
 }
@@ -317,20 +328,66 @@ func (p *Provider) Download(ctx context.Context, id, path string) (io.ReadCloser
 	return body, classify(err)
 }
 
-// List returns the entries of a directory.
+// mode returns the mode of a file, in decimal digits that read as octal.
+func (p *Provider) mode(ctx context.Context, id, path string) (int, error) {
+	b, err := p.listing(ctx, id, "/files/info?path="+url.QueryEscape(path))
+	if err != nil {
+		return 0, err
+	}
+	var have map[string]struct{ Mode int }
+	if err := json.Unmarshal(b, &have); err != nil {
+		return 0, classify(err)
+	}
+	return have[path].Mode, nil
+}
+
+// List returns the entries of a directory, or isle.ErrTooLarge for more than
+// 5000 or than 1 MiB describes.
 func (p *Provider) List(ctx context.Context, id, dir string) ([]isle.FileInfo, error) {
 	if !isle.ValidID(id) || !isle.ValidPath(dir) {
 		return nil, isle.ErrInvalid
 	}
-	entries, err := p.agent(id, p.http).ListDirectory(ctx, dir)
+	b, err := p.listing(ctx, id, "/directories/list?path="+url.QueryEscape(dir))
 	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil {
+		return nil, classify(err)
+	} else if t == nil {
+		return []isle.FileInfo{}, nil
+	} else if t != json.Delim('[') {
+		return nil, fmt.Errorf("%w: the agent lists no files", isle.ErrUnknown)
+	}
+	list := []isle.FileInfo{}
+	for dec.More() {
+		if len(list) == maxEntries {
+			return nil, isle.ErrTooLarge
+		}
+		var e osb.FileInfo
+		if err := dec.Decode(&e); err != nil {
+			return nil, classify(err)
+		}
+		list = append(list, isle.FileInfo{Path: e.Path, Dir: e.Type == "directory", Size: e.Size, Modified: e.ModifiedAt})
+	}
+	if _, err := dec.Token(); err != nil {
 		return nil, classify(err)
 	}
-	list := make([]isle.FileInfo, len(entries))
-	for i, e := range entries {
-		list[i] = isle.FileInfo{Path: e.Path, Dir: e.Type == "directory", Size: e.Size, Modified: e.ModifiedAt}
-	}
 	return list, nil
+}
+
+// listing returns what the agent says about files.
+func (p *Provider) listing(ctx context.Context, id, path string) ([]byte, error) {
+	status, b, err := p.read(ctx, id, path, "", maxListing+1)
+	switch {
+	case err != nil:
+		return nil, err
+	case status != http.StatusOK:
+		return nil, isle.StatusError(status)
+	case len(b) > maxListing:
+		return nil, isle.ErrTooLarge
+	}
+	return b, nil
 }
 
 // Remove deletes a file.

@@ -61,7 +61,13 @@ can do the same, so do not share a server with an application that creates them.
 drivers. Without support the server either refuses the sandbox or ignores the
 limit. Measure it before you rely on it.
 
-`opensandbox.New(origin, key, owner)` takes an origin without /v1. Use TLS outside loopback.
+`opensandbox.New(origin, key, owner)` takes an origin without /v1. **Keep the
+server on loopback.** Its proxy to the sandboxes checks no API key: whoever
+reaches the server and knows a sandbox's ID runs commands in it as root. If it
+must be elsewhere, put a reverse proxy in front that checks the
+`OPEN-SANDBOX-API-KEY` header, which the adapter sends with every request, or
+client certificates, and use HTTPS. On the server's own machine every local
+user can do the same, so let nobody else log in there.
 The owner names your application, such as `atoll`. See
 [opensandbox/local_test.go](opensandbox/local_test.go) for a minimal example.
 Other adapters can reuse `HTTPClient`, `StatusError`, `ValidID` and the label
