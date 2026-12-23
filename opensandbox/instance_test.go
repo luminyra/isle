@@ -103,7 +103,9 @@ func TestCreateRequest(t *testing.T) {
 func TestAnswersAreBounded(t *testing.T) {
 	p := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if !strings.Contains(r.URL.Path, "/logs") {
+		if strings.Contains(r.URL.Path, "/files/download") {
+			w.WriteHeader(http.StatusPartialContent)
+		} else {
 			fmt.Fprint(w, `[{"path":"`)
 		}
 		chunk := []byte(strings.Repeat("x", 1<<20))
@@ -118,6 +120,50 @@ func TestAnswersAreBounded(t *testing.T) {
 	}
 	if b, err := p.Output(t.Context(), "one", "c", 0, 100); err != nil || len(b) != 100 {
 		t.Errorf("%d bytes, %v", len(b), err)
+	}
+}
+
+func TestOutput(t *testing.T) {
+	const command = "c1"
+	for _, tc := range []struct {
+		name          string
+		file, logs    int // status codes
+		want          string
+		err           error
+		offset, limit int
+	}{
+		{"a part", 206, 0, "llo", nil, 2, 3},
+		{"nothing yet", 416, 0, "", nil, 5, 3},
+		{"a file elsewhere", 404, 200, "lo", nil, 3, 9},
+		{"no ranges", 200, 200, "lo", nil, 3, 9},
+		{"no such command", 404, 404, "", isle.ErrMissing, 0, 9},
+		{"no agent", 502, 502, "", isle.ErrUnknown, 0, 9},
+	} {
+		p := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			const all = "hello"
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/files/download"):
+				if r.URL.Query().Get("path") != "/tmp/c1.output" || r.Header.Get("Range") != fmt.Sprintf("bytes=%d-%d", tc.offset, tc.offset+tc.limit-1) {
+					t.Errorf("%s: %s %s", tc.name, r.URL, r.Header.Get("Range"))
+				}
+				w.WriteHeader(tc.file)
+				if tc.file == 206 {
+					fmt.Fprint(w, all[tc.offset:])
+				} else {
+					fmt.Fprint(w, "wrong")
+				}
+			case strings.HasSuffix(r.URL.Path, "/command/c1/logs"):
+				w.WriteHeader(tc.logs)
+				if tc.logs == 200 {
+					fmt.Fprint(w, all[tc.offset:])
+				}
+			default:
+				t.Errorf("%s: %s", tc.name, r.URL)
+			}
+		})
+		if b, err := p.Output(t.Context(), "one", command, int64(tc.offset), tc.limit); string(b) != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("%s: %q, %v", tc.name, b, err)
+		}
 	}
 }
 

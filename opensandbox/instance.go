@@ -223,31 +223,55 @@ func (p *Provider) Status(ctx context.Context, id, command string) (isle.Command
 	return s, nil
 }
 
-// Output reads the command's output, standard output and error as one. It
-// reads no more than limit, where the SDK's GetCommandLogs reads up to 16 MiB.
+// Output reads the command's output, standard output and error as one.
+//
+// The agent answers /command/{id}/logs with all that follows the offset, which
+// it reads into the sandbox's memory: asking for one byte of a long output can
+// end the sandbox. So Output asks for a range of the file that the agent
+// writes the output to, and for the logs only when that file is elsewhere.
 func (p *Provider) Output(ctx context.Context, id, command string, offset int64, limit int) ([]byte, error) {
 	if !isle.ValidID(id) || !isle.ValidID(command) || offset < 0 || limit < 1 {
 		return nil, isle.ErrInvalid
 	}
-	u := p.proxy(id) + "/command/" + url.PathEscape(command) + "/logs?cursor=" + strconv.FormatInt(offset, 10)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	name := url.QueryEscape("/tmp/" + command + ".output")
+	status, b, err := p.read(ctx, id, "/files/download?path="+name, fmt.Sprintf("bytes=%d-%d", offset, offset+int64(limit)-1), limit)
+	if err != nil || status == http.StatusPartialContent {
+		return b, err
+	}
+	if status == http.StatusRequestedRangeNotSatisfiable {
+		return nil, nil
+	}
+	status, b, err = p.read(ctx, id, "/command/"+url.PathEscape(command)+"/logs?cursor="+strconv.FormatInt(offset, 10), "", limit)
+	if err == nil && status != http.StatusOK {
+		return nil, isle.StatusError(status)
+	}
+	return b, err
+}
+
+// read asks the agent and returns no more than limit bytes of the answer,
+// where the SDK reads up to 16 MiB.
+func (p *Provider) read(ctx context.Context, id, path, byteRange string, limit int) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.proxy(id)+path, nil)
 	if err != nil {
-		return nil, isle.ErrInvalid
+		return 0, nil, isle.ErrInvalid
 	}
 	req.Header.Set(keyHeader, p.key)
+	if byteRange != "" {
+		req.Header.Set("Range", byteRange)
+	}
 	res, err := p.http.Do(req)
 	if err != nil {
-		return nil, classify(err)
+		return 0, nil, classify(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, isle.StatusError(res.StatusCode)
+	if res.StatusCode/100 != 2 {
+		return res.StatusCode, nil, nil
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)))
 	if err != nil {
-		return nil, classify(err)
+		return 0, nil, classify(err)
 	}
-	return b, nil
+	return res.StatusCode, b, nil
 }
 
 // Cancel ends the command's process group.

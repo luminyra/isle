@@ -124,6 +124,25 @@ func TestLocalCommands(t *testing.T) {
 		t.Errorf("%q processes survive", out)
 	}
 
+	// More output than the sandbox has memory.
+	if cmd, err = p.Start(ctx, x.ID, isle.Command{Line: "head -c 300000000 /dev/zero", Timeout: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		if s, err := p.Status(ctx, x.ID, cmd); err != nil || !s.Running {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for _, offset := range []int64{0, 299_999_990} {
+		if b, err := p.Output(ctx, x.ID, cmd, offset, 1000); err != nil || int64(len(b)) != min(1000, 300_000_000-offset) {
+			t.Errorf("a long output from %d: %d bytes, %v", offset, len(b), err)
+		}
+	}
+	if err := p.Remove(ctx, x.ID, "/tmp/"+cmd+".output"); err != nil {
+		t.Error("the output is not where Output looks:", err)
+	}
+
 	// Files.
 	body := strings.Repeat("line \x00\xff\n", 300_000)
 	if err := p.Upload(ctx, x.ID, "/work/a dir/文件", strings.NewReader(body)); err != nil {
