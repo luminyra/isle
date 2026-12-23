@@ -6,11 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [opensandbox 0.3.0] - 2026-12-23
+
+Released as `opensandbox/v0.3.0`.
+
 ### Changed
 
 - **Breaking:** opensandbox: `New(origin, key, owner)` takes the name of the application, such as `"atoll"`. The provider labels its sandboxes `isle-owner=<owner>` and `FindByRequest` finds only those. Before, the sandboxes of two applications on one server looked the same, so a cleanup by label could delete the other's.
 - **Breaking:** opensandbox: `BackendID` is `opensandbox:<origin>/v1#<owner>`, as requests are now found per owner. A controller that stored the old value sees another backend, which is right: it cannot find the old sandboxes.
-- opensandbox requires the next isle release, for the labels and `Identifier`.
+- opensandbox requires isle v0.5.0, for the labels and `Identifier`.
 
 ## [0.5.0] - 2026-12-23
 
