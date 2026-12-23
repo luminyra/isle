@@ -22,6 +22,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - opensandbox: a sandbox runs until the server deletes it at its expiry. It used to run `sleep` for its original lifetime, so an extended one would have ended early.
 - opensandbox: names of environment variables that start with `OPENSANDBOX_` or `EXECD_` are refused, because the server passes some of them to the egress sidecar.
 - opensandbox: `local.sh` runs the server with `dns+nft` egress and publishes sandbox ports on loopback only.
+- opensandbox: replacing a file by an upload keeps its mode.
+- opensandbox: reading a command's output does not load all that follows into the sandbox's memory, which ended small sandboxes with long outputs.
 - opensandbox requires the isle release with the contracts above.
 
 ## [opensandbox 0.3.0] - 2026-12-23
