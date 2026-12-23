@@ -5,9 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,7 +34,11 @@ var (
 	// ErrCommand reports a command that ran and failed. Executors return a
 	// *CommandError that wraps it when they know the exit code.
 	ErrCommand = errors.New("isle: command failed")
-	validID    = regexp.MustCompile("^[a-zA-Z0-9_-]{1,80}$")
+	// ErrUnenforced reports that an instance does not enforce the network
+	// policy it was created with, or that the provider cannot tell. Do not
+	// let anything run in it: delete it.
+	ErrUnenforced = errors.New("isle: network policy not enforced")
+	validID       = regexp.MustCompile("^[a-zA-Z0-9_-]{1,80}$")
 )
 
 // CommandError is a command that ran and exited with a nonzero code. It
@@ -75,6 +84,9 @@ type Capabilities struct {
 	// Commands and AutoDelete report support for [Executor] and deletion by
 	// the provider after the instance expires.
 	Commands, AutoDelete bool
+	// Background, Files, Extend and Egress report support for [Commander],
+	// [Files], [Extender] and [EgressChecker] with Spec.Egress.
+	Background, Files, Extend, Egress bool
 }
 
 // Spec describes an instance to create.
@@ -86,6 +98,18 @@ type Spec struct {
 	Image string
 	// CPU is the number of CPUs; MemoryMiB is at least 128.
 	CPU, MemoryMiB int
+	// DiskMiB asks for a limit on what the instance writes to its own file
+	// system; zero asks for none. Whether it holds depends on the storage of
+	// the machine: Docker with the containerd image store accepts a limit
+	// and ignores it. Test it on the machine before relying on it.
+	DiskMiB int
+	// Env is added to the environment of the instance. Its names satisfy
+	// [ValidEnv]. It is not for secrets: whatever runs in the instance, and
+	// whoever may inspect it at the provider, reads them.
+	Env map[string]string
+	// Egress limits the connections the instance may open. Nil leaves them
+	// unlimited, the provider's other instances and its machine included.
+	Egress *Egress
 	// Expires is when the instance may go away; it must be in the future.
 	// OpenSandbox deletes the instance then.
 	Expires time.Time
@@ -124,12 +148,149 @@ type Identifier interface {
 	BackendID() string
 }
 
+// Egress says which connections an instance may open. The zero value allows
+// none. Deny always wins, also over a name in Allow that resolves to a denied
+// address.
+type Egress struct {
+	// Public allows every address that Deny does not list.
+	Public bool
+	// Allow lists domain names, such as "example.com", and wildcards for the
+	// names beneath one, such as "*.example.com".
+	Allow []string
+	// Deny lists addresses that stay out of reach.
+	Deny []netip.Prefix
+}
+
+var domain = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ValidDomain reports whether s is a name that [Egress] can allow: lower-case
+// labels, at least two, with "*." in front for the names beneath it.
+func ValidDomain(s string) bool { return len(s) <= 253 && domain.MatchString(s) }
+
+func (e *Egress) valid() bool {
+	return e == nil || !slices.ContainsFunc(e.Allow, func(s string) bool { return !ValidDomain(s) }) &&
+		!slices.ContainsFunc(e.Deny, func(p netip.Prefix) bool { return !p.IsValid() })
+}
+
+var envName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+
+// ValidEnv reports whether name and value can be an environment variable:
+// a name of letters, digits and underscores that starts with no digit, and a
+// value without NUL. An adapter may refuse names its provider reserves.
+func ValidEnv(name, value string) bool {
+	return envName.MatchString(name) && !strings.ContainsRune(value, 0)
+}
+
+func validEnv(env map[string]string) bool {
+	for k, v := range env {
+		if !ValidEnv(k, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// EgressChecker tells whether an instance enforces its network policy.
+type EgressChecker interface {
+	// CheckEgress returns nil only when the provider confirms that the
+	// instance enforces e for direct connections to addresses as well as for
+	// names, with every address of e.Deny denied. Any doubt, an unreachable
+	// provider included, is an error that matches [ErrUnenforced].
+	CheckEgress(ctx context.Context, id string, e Egress) error
+}
+
+// Extender moves the expiry of an instance.
+type Extender interface {
+	Extend(ctx context.Context, id string, expires time.Time) error
+}
+
+// Versioner names the version of the provider's software, for a controller
+// that tests a provider once per version.
+type Versioner interface {
+	Version(context.Context) (string, error)
+}
+
+// Command is a shell command to run in the background of an instance.
+type Command struct {
+	// Line is run by the instance's shell.
+	Line string
+	// Dir is the working directory; empty means the image's.
+	Dir string
+	Env map[string]string
+	// Timeout ends the command, with everything it started; it is at least
+	// a millisecond.
+	Timeout time.Duration
+}
+
+// Validate returns ErrInvalid for a command no provider can run.
+func (c Command) Validate() error {
+	if c.Line == "" || strings.ContainsRune(c.Line, 0) || c.Dir != "" && !ValidPath(c.Dir) || c.Timeout < time.Millisecond || !validEnv(c.Env) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+// CommandStatus is a background command as last observed. What an instance
+// reports is only as trustworthy as what runs in it.
+type CommandStatus struct {
+	Running bool
+	// Exit is the exit code of a command that ended, and -1 when a signal
+	// ended it, as the timeout and [Commander.Cancel] do.
+	Exit              int
+	Started, Finished time.Time
+}
+
+// Commander runs commands in the background of an instance.
+type Commander interface {
+	// Start returns the ID of the command. ErrUnknown means that it may or
+	// may not run: do not start it again blindly.
+	Start(ctx context.Context, id string, c Command) (string, error)
+	Status(ctx context.Context, id, command string) (CommandStatus, error)
+	// Output returns at most limit bytes of the command's combined output
+	// from the byte offset on, and none when there are no more yet.
+	Output(ctx context.Context, id, command string, offset int64, limit int) ([]byte, error)
+	// Cancel ends the command and everything it started. A command that
+	// ended already is no error.
+	Cancel(ctx context.Context, id, command string) error
+}
+
+// FileInfo describes a file or directory of an instance.
+type FileInfo struct {
+	Path     string
+	Dir      bool
+	Size     int64
+	Modified time.Time
+}
+
+// Files reads and writes files of an instance by their absolute paths.
+type Files interface {
+	// Upload writes a file, replacing one that exists and making its parent
+	// directories. A reader that fails, or a canceled context, can leave a
+	// part of it.
+	Upload(ctx context.Context, id, path string, r io.Reader) error
+	// Download returns the content of a file, which the caller bounds and
+	// closes.
+	Download(ctx context.Context, id, path string) (io.ReadCloser, error)
+	// List returns what a directory holds, without its subdirectories'
+	// content.
+	List(ctx context.Context, id, dir string) ([]FileInfo, error)
+	// Remove deletes a file.
+	Remove(ctx context.Context, id, path string) error
+}
+
+// ValidPath reports whether p is an absolute, clean path of at most 4096
+// bytes without control characters.
+func ValidPath(p string) bool {
+	return strings.HasPrefix(p, "/") && len(p) <= 4096 && path.Clean(p) == p &&
+		!strings.ContainsFunc(p, func(r rune) bool { return r < ' ' || r == 0x7f })
+}
+
 // Validate checks the specification, returning ErrInvalid, and that c has
 // every required capability, returning ErrUnsupported.
 func (s Spec) Validate(c Capabilities) error {
 	switch {
 	case !validID.MatchString(s.Request), !validID.MatchString(s.Template), s.Image == "",
-		s.CPU < 1, s.MemoryMiB < 128, !s.Expires.After(time.Now()):
+		s.CPU < 1, s.MemoryMiB < 128, s.DiskMiB < 0, !s.Expires.After(time.Now()), !validEnv(s.Env), !s.Egress.valid():
 		return ErrInvalid
 	}
 	r := s.Require
@@ -137,7 +298,11 @@ func (s Spec) Validate(c Capabilities) error {
 	case r.Isolation != "" && r.Isolation != c.Isolation,
 		r.Network != "" && r.Network != c.Network,
 		r.Commands && !c.Commands,
-		r.AutoDelete && !c.AutoDelete:
+		r.AutoDelete && !c.AutoDelete,
+		r.Background && !c.Background,
+		r.Files && !c.Files,
+		r.Extend && !c.Extend,
+		(r.Egress || s.Egress != nil) && !c.Egress:
 		return ErrUnsupported
 	}
 	return nil
