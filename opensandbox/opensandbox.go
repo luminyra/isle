@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -118,6 +119,11 @@ func info(x *osb.SandboxInfo, err error) (isle.Instance, error) {
 	return isle.Instance{ID: x.ID, Request: x.Metadata[isle.RequestLabel], State: state(x.Status.State)}, nil
 }
 
+// agentLog names the file that the agent logs to. Its default is the output
+// of the container: Docker would keep every command line, and whatever else a
+// sandbox sends its agent, without a limit.
+const agentLog = "EXECD_LOG_FILE"
+
 // Create starts a container for s that the server deletes when s expires.
 func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, error) {
 	caps, _ := p.Capabilities(ctx)
@@ -132,12 +138,17 @@ func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, erro
 	if s.DiskMiB > 0 {
 		limits["disk"] = strconv.Itoa(s.DiskMiB) + "Mi"
 	}
+	env := maps.Clone(s.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[agentLog] = "/dev/null"
 	return info(p.api.CreateSandbox(ctx, osb.CreateSandboxRequest{
 		// The container outlives any timeout, as Extend moves it: the server
 		// deletes the sandbox.
 		Image: &osb.ImageSpec{URI: s.Image}, Entrypoint: []string{"/bin/sh", "-c", "while :; do sleep 3600; done"},
 		ResourceLimits: limits,
-		Env:            s.Env,
+		Env:            env,
 		NetworkPolicy:  policy(s.Egress),
 		Timeout:        &timeout,
 		Metadata:       map[string]string{isle.OwnerLabel: p.owner, isle.RequestLabel: s.Request, isle.TemplateLabel: s.Template},

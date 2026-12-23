@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,13 @@ func TestLocalCommands(t *testing.T) {
 	out, s := run(t, p, x.ID, isle.Command{Line: `echo "$FROM_SPEC"; echo "$FROM_COMMAND" >&2; pwd; exit 3`, Dir: "/tmp", Env: map[string]string{"FROM_COMMAND": "c'd"}})
 	if out != "a b\nc'd\n/tmp\n" || s.Exit != 3 || s.Started.IsZero() || s.Finished.Before(s.Started) {
 		t.Errorf("%q %+v", out, s)
+	}
+	// Docker keeps neither the command nor what else its agent is sent.
+	run(t, p, x.ID, isle.Command{Line: "echo marker-in-a-command; wget -qO- --post-data=marker-in-a-request http://127.0.0.1:44772/command; true"})
+	if logs, err := exec.CommandContext(ctx, "docker", "logs", "sandbox-"+x.ID).CombinedOutput(); err != nil || strings.Contains(string(logs), "marker") {
+		t.Errorf("Docker's log of the sandbox: %s, %v", logs, err)
+	} else {
+		t.Logf("Docker's log has %d bytes", len(logs))
 	}
 	if _, err := p.Start(ctx, x.ID, isle.Command{Line: "true", Dir: "/missing", Timeout: time.Second}); !errors.Is(err, isle.ErrInvalid) {
 		t.Errorf("a missing directory: %v", err)

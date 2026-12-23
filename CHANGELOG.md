@@ -22,6 +22,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - opensandbox: `List` reads at most 1 MiB and 5000 entries, and returns `ErrTooLarge` beyond. A forged answer of 15 MiB used to take gigabytes of memory.
+- opensandbox: the agent's log is turned off. It put every command line, and whatever a sandbox sent its own agent, into Docker's log of the container.
 - opensandbox: the documentation says that the server's proxy to the sandboxes checks no API key. Keep the server on loopback, or behind a proxy that checks it.
 - opensandbox: `local.sh` pins the images of the agent and the egress sidecar by digest.
 - opensandbox: a sandbox runs until the server deletes it at its expiry. It used to run `sleep` for its original lifetime, so an extended one would have ended early.

@@ -81,7 +81,7 @@ func TestCreateRequest(t *testing.T) {
 	if _, err := p.Create(t.Context(), spec); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(body["resourceLimits"], body["env"], body["networkPolicy"]); got != "map[cpu:2 disk:1024Mi memory:512Mi] map[A:b] map[defaultAction:deny]" {
+	if got := fmt.Sprint(body["resourceLimits"], body["env"], body["networkPolicy"]); got != "map[cpu:2 disk:1024Mi memory:512Mi] map[A:b EXECD_LOG_FILE:/dev/null] map[defaultAction:deny]" {
 		t.Error(got)
 	}
 	body = nil
