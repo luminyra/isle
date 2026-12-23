@@ -24,6 +24,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - opensandbox: `local.sh` runs the server with `dns+nft` egress and publishes sandbox ports on loopback only.
 - opensandbox: replacing a file by an upload keeps its mode.
 - opensandbox: reading a command's output does not load all that follows into the sandbox's memory, which ended small sandboxes with long outputs.
+- opensandbox: use the agent `opensandbox/execd:release-1.3.0` or later. `v1.1.0`, which the example configuration of server 1.3.0 names, keeps a connection and about 50 KB of the sandbox's memory for every request. `local.sh` runs the former.
 - opensandbox requires the isle release with the contracts above.
 
 ## [opensandbox 0.3.0] - 2026-12-23

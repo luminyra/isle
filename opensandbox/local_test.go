@@ -40,7 +40,15 @@ func local(t *testing.T) (*Provider, func(isle.Spec) isle.Instance) {
 				t.Error(err)
 			}
 		})
-		return x
+		// The agent takes a moment after the sandbox runs.
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			if _, err = p.List(t.Context(), x.ID, "/"); err == nil {
+				return x
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the agent does not answer: ", err)
+			}
+		}
 	}
 }
 
@@ -122,6 +130,16 @@ func TestLocalCommands(t *testing.T) {
 	}
 	if out, _ := run(t, p, x.ID, isle.Command{Line: "ps | grep -c '[s]leep 1234'"}); out != "0\n" {
 		t.Errorf("%q processes survive", out)
+	}
+
+	// Requests leave no connection behind, each of which takes memory.
+	for range 200 {
+		if _, err := p.List(ctx, x.ID, "/"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, _ := run(t, p, x.ID, isle.Command{Line: `n=$(cat /proc/net/tcp /proc/net/tcp6 | awk '$4=="01"' | wc -l); [ $n -lt 100 ] || echo $n`}); out != "" {
+		t.Errorf("%s connections are open", out)
 	}
 
 	// More output than the sandbox has memory.

@@ -63,7 +63,8 @@ func (e *CommandError) Unwrap() error { return ErrCommand }
 const (
 	// StatePending is an instance being created or started.
 	StatePending = "pending"
-	// StateRunning is an instance that runs.
+	// StateRunning is an instance that runs. Its commands and files may still
+	// fail for a moment.
 	StateRunning = "running"
 	// StatePaused is an instance that is paused or suspended.
 	StatePaused = "paused"
