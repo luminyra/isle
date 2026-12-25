@@ -101,7 +101,7 @@ func New(c Config) (*Provider, error) {
 // Capabilities reports what the provider supports. It deletes sandboxes that
 // expired only while somebody calls [Provider.Reap].
 func (p *Provider) Capabilities(context.Context) (isle.Capabilities, error) {
-	return isle.Capabilities{Isolation: "container", Commands: true, AutoDelete: true, Background: true, Files: true, Extend: true, Egress: true, Ports: true}, nil
+	return isle.Capabilities{Isolation: "container", Commands: true, AutoDelete: true, Background: true, Files: true, Extend: true, Egress: true, Ports: true, Credentials: true}, nil
 }
 
 // BackendID names the socket and the owner.
@@ -123,7 +123,7 @@ func (p *Provider) Version(ctx context.Context) (string, error) {
 
 // settings changes with what Create asks of Docker, so that whoever tests the
 // containment tests it again.
-const settings = "1"
+const settings = "2"
 
 // The labels of a sidecar besides isle's own. Only those who may use Docker
 // read them.
@@ -219,6 +219,14 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 		// The sidecar's rules for IPv6 are not complete.
 		"Sysctls": m{"net.ipv6.conf.all.disable_ipv6": "1", "net.ipv6.conf.default.disable_ipv6": "1", "net.ipv6.conf.lo.disable_ipv6": "1"},
 	}
+	netEnv := []string{"OPENSANDBOX_EGRESS_MODE=dns+nft", "OPENSANDBOX_EGRESS_TOKEN=" + netToken, "OPENSANDBOX_EGRESS_RULES=" + string(rules)}
+	if len(s.Credentials) > 0 {
+		// The second setting has the sidecar decrypt requests to the hosts of
+		// credentials alone, and refuse those that name another host than their
+		// connection. Without it, a sandbox gets a credential sent to any host
+		// that it reaches.
+		netEnv = append(netEnv, "OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT=true", "OPENSANDBOX_EGRESS_EXPERIMENTAL_REVISION_RUNTIME=true")
+	}
 	begin := func() error {
 		if err := p.make(ctx, sidecar(id), m{
 			"Image": p.c.SidecarImage,
@@ -227,7 +235,7 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 			// has it share with the sandbox. Without it the network ends with the
 			// sidecar, and Get says that the sandbox failed.
 			"Entrypoint": []string{"/opt/opensandbox-egress/egress"},
-			"Env":        []string{"OPENSANDBOX_EGRESS_MODE=dns+nft", "OPENSANDBOX_EGRESS_TOKEN=" + netToken, "OPENSANDBOX_EGRESS_RULES=" + string(rules)},
+			"Env":        netEnv,
 			"Labels": map[string]string{
 				isle.OwnerLabel: p.c.Owner, isle.RequestLabel: s.Request, isle.TemplateLabel: s.Template,
 				roleLabel: "sidecar", agentLabel: agentToken, netLabel: netToken,
@@ -256,11 +264,31 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 		return err
 	}
 
+	// Before there is a sandbox: later, a program in it could take the place of
+	// a sidecar that died, and be told the values.
+	var authority []byte
+	if len(s.Credentials) > 0 {
+		if err := p.inject(ctx, id, s.Credentials); err != nil {
+			return err
+		}
+		if authority, err = p.d.read(ctx, sidecar(id), "/opt/opensandbox/mitmproxy-ca-cert.pem"); err != nil {
+			return fmt.Errorf("%w: the sidecar's certificate: %w", isle.ErrUnknown, errors.New(err.Error()))
+		}
+	}
+
 	sum := sha256.Sum256([]byte(agentToken))
 	env := []string{
 		"EXECD_ACCESS_TOKEN=sha256:" + hex.EncodeToString(sum[:]),
 		// The agent would log every command line, without a limit.
 		"EXECD_LOG_FILE=/dev/null", "EXECD_ENVS=/dev/null",
+	}
+	if authority != nil {
+		// The agent's start script adds the certificate to those of the system,
+		// and names it to Python, Node and OpenSSL. Git and curl may be installed
+		// later, with a list of authorities of their own.
+		env = append(env, "OPENSANDBOX_EGRESS_MITMPROXY_TRANSPARENT=true", "OPENSANDBOX_MITM_CA="+authorityFile, "OPENSANDBOX_MERGED_CA_PATH="+authoritiesFile,
+			"GIT_SSL_CAINFO="+authoritiesFile, "CURL_CA_BUNDLE="+authoritiesFile,
+			"MITM_CA_STABILIZE_WINDOW=0", "MITM_CA_WATCH_INTERVAL=0")
 	}
 	for k, v := range s.Env {
 		env = append(env, k+"="+v)
@@ -279,7 +307,41 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 	}); err != nil {
 		return err
 	}
+	if authority != nil {
+		for _, name := range []string{authorityFile, "/usr/local/share/ca-certificates/isle.crt"} {
+			if err := p.d.write(ctx, box(id), name, authority); err != nil {
+				return err
+			}
+		}
+	}
 	return p.start(ctx, box(id))
+}
+
+// authorityFile holds, in a sandbox with credentials, the certificate that
+// its sidecar signs with, and authoritiesFile that and all others.
+const authorityFile, authoritiesFile = "/etc/isle-ca.pem", "/etc/isle-ca-all.pem"
+
+// inject tells the sidecar the credentials, which it keeps in memory alone.
+func (p *Provider) inject(ctx context.Context, id string, list []isle.Credential) error {
+	c, err := p.own(ctx, sidecar(id))
+	if err != nil {
+		return err
+	}
+	at, err := c.port(agent.SidecarPort)
+	if err != nil {
+		return err
+	}
+	var req osb.CredentialVaultCreateRequest
+	for _, c := range list {
+		req.Credentials = append(req.Credentials, osb.Credential{Name: c.Name, Source: osb.CredentialSource{Type: osb.CredentialSourceInline, Value: c.Value}})
+		req.Bindings = append(req.Bindings, osb.CredentialBinding{
+			Name:  c.Name,
+			Match: osb.CredentialMatch{Schemes: []osb.CredentialScheme{osb.CredentialSchemeHTTPS}, Hosts: []string{c.Host}, Methods: c.Methods, Paths: c.Paths},
+			Auth:  osb.CredentialAuth{Type: osb.CredentialAuthCustomHeaders, Headers: []osb.CustomHeaderEntry{{Name: c.Header, Credential: c.Name}}},
+		})
+	}
+	_, err = osb.NewEgressClient("http://"+at, c.Config.Labels[netLabel], osb.WithHTTPClient(p.net)).CreateCredentialVault(ctx, req)
+	return agent.Classify(err)
 }
 
 // make creates a container. It hears Docker out even if ctx ends: a creation

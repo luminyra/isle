@@ -41,8 +41,9 @@ Run <code>cd opensandbox && go test -v -run TestProvider</code> to follow this e
 Neither adapter offers snapshots or pause. A container shares the host's kernel:
 run only code of people you trust on it. Provider keys stay in the
 controller. Keep credentials out of images, tags, shell input, environment
-variables and files. OpenSandbox Credential Vault is not enabled. Use Coffer
-for approved operations.
+variables and files: `opensandbox/docker` adds them to requests outside the
+sandbox, as [below](#credentials), and Coffer carries out single approved
+operations.
 
 ## Without a server
 
@@ -65,6 +66,28 @@ once the policy is in force. A sandbox takes about half a second to start and
 - **A sidecar that dies ends the network**, and `Get` reports the sandbox as
   failed. It is not started again: it would then allow whatever name servers the
   sandbox wrote into `/etc/resolv.conf`, which the two share.
+
+## Credentials
+
+`Spec.Credentials` has the provider add a header to some of a sandbox's HTTPS
+requests, by host, method and path, once they left the sandbox. Only
+`opensandbox/docker` offers it.
+
+- **Nothing in the sandbox reads the value**, and neither does `docker inspect`.
+  The sidecar keeps it in memory. If it dies, the sandbox fails.
+- **A value goes to its host alone.** A request that names another host than its
+  connection does is refused. OpenSandbox's sidecar leaves that check off, as an
+  experimental setting; the adapter turns it on. Test it again with another image.
+- **Whatever runs in the sandbox can use the credential**, for all that its paths
+  allow. A host that repeats in its answers what it was sent gives the value away.
+- The sidecar reads the requests to these hosts, with a certificate that is made
+  for the sandbox and added to those it trusts. Python, Node, Git, curl and what
+  uses the system's list take it; a program with a list of its own does not.
+- The sidecar then takes about 60 MiB of memory, and a second or two more to start.
+
+To let a sandbox fetch one private repository and not push to it, allow the
+paths `/OWNER/REPO.git/info/refs` for GET and `/OWNER/REPO.git/git-upload-pack`
+for POST.
 
 ## Commands, files and networks
 

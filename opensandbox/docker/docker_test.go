@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -26,12 +27,15 @@ import (
 type daemon struct {
 	mu      sync.Mutex
 	boxes   map[string]*made
+	files   map[string][]byte // of every container
 	calls   []string
 	fail    string // a call that is answered with 500
 	pull    string // the progress of a pull; without it every image is there
 	host    string // where ports are published
 	port    string
 	healthy bool
+	vault   string
+	noVault bool
 	noIPv6  bool // a kernel without IPv6
 	tokens  []string
 }
@@ -54,6 +58,13 @@ func start(t *testing.T) (*daemon, *Provider) {
 		switch {
 		case !d.healthy:
 			w.WriteHeader(500)
+		case r.URL.Path == "/credential-vault":
+			b, _ := io.ReadAll(r.Body)
+			d.vault = string(b)
+			if d.noVault {
+				w.WriteHeader(412)
+			}
+			fmt.Fprint(w, `{"revision":1}`)
 		case r.URL.Path == "/policy":
 			fmt.Fprint(w, `{"mode":"enforcing","enforcementMode":"dns+nft","policy":{"defaultAction":"deny"}}`)
 		default:
@@ -115,6 +126,7 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b := &made{status: "created", created: time.Now(), files: map[string][]byte{}}
+		maps.Copy(b.files, d.files)
 		_ = json.NewDecoder(r.Body).Decode(&b.spec)
 		d.boxes[name] = b
 		w.WriteHeader(201)
@@ -310,6 +322,38 @@ func TestCreateWithoutIPv6(t *testing.T) {
 	d.noIPv6 = true
 	if x, err := p.Create(t.Context(), order()); err != nil || len(d.boxes) != 2 || d.boxes[sidecar(x.ID)].files[expiresFile] == nil {
 		t.Error(x, err)
+	}
+}
+
+// The sidecar has the credentials before there is a sandbox, whose container
+// never does.
+func TestCreateWithCredentials(t *testing.T) {
+	s := order()
+	s.Egress.Allow = []string{"git.example.com"}
+	s.Credentials = []isle.Credential{{Name: "git", Host: "git.example.com", Methods: []string{"GET"}, Paths: []string{"/a.git/*"}, Header: "Authorization", Value: "Basic hunter2"}}
+	d, p := start(t)
+	d.files = map[string][]byte{"/opt/opensandbox/mitmproxy-ca-cert.pem": []byte("certificate")}
+	x, err := p.Create(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.vault, `"value":"Basic hunter2"`) || !strings.Contains(d.vault, `"match":{"schemes":["https"],"hosts":["git.example.com"],"methods":["GET"],"paths":["/a.git/*"]}`) {
+		t.Error(d.vault)
+	}
+	side, main := d.boxes[sidecar(x.ID)], d.boxes[box(x.ID)]
+	for _, b := range []*made{side, main} {
+		if spec, _ := json.Marshal(b.spec); strings.Contains(string(spec), "hunter2") {
+			t.Errorf("Docker is told the value: %s", spec)
+		}
+	}
+	if !strings.Contains(fmt.Sprint(side.spec["Env"]), "EXPERIMENTAL_REVISION_RUNTIME=true") || string(main.files[authorityFile]) != "certificate" {
+		t.Error(side.spec["Env"], main.files)
+	}
+
+	d, p = start(t)
+	d.noVault = true
+	if _, err := p.Create(t.Context(), s); err == nil || strings.Contains(err.Error(), "hunter2") || len(d.boxes) != 0 {
+		t.Errorf("%v, %d containers", err, len(d.boxes))
 	}
 }
 

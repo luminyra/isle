@@ -155,6 +155,67 @@ for i in $(seq 400); do (nc -z -w 1 1.1.1.1 443 && echo REACHED >>/tmp/got) & sl
 	}
 }
 
+// TestLocalCredentials asks a site that repeats what it was sent. Nothing in
+// the sandbox knows the values, and no other site is told them.
+func TestLocalCredentials(t *testing.T) {
+	t.Parallel()
+	p := local(t)
+	const echo, other, value = "httpbin.org", "example.com", "isle-test-value"
+	x := conform.Start(t, p, isle.Spec{Egress: &isle.Egress{Allow: []string{echo, other}, Deny: conform.Internal(t)}, Credentials: []isle.Credential{
+		{Name: "echo", Host: echo, Methods: []string{"GET"}, Paths: []string{"/headers", "/anything/a/*"}, Header: "X-Isle", Value: value},
+		{Name: "other", Host: other, Methods: []string{"GET"}, Paths: []string{"/*"}, Header: "X-Isle", Value: value},
+	}})
+	// $1 is the host of the handshake, $2 that of the request and $3 the path.
+	const ask = `cat >/tmp/ask.$$ <<X
+exec 3<&0
+printf 'GET $3 HTTP/1.1\r\nHost: $2\r\nX-Isle: mine\r\nConnection: close\r\n\r\n' | timeout 15 ssl_client -s 3 -n $1 >&2
+X
+nc -w 15 $1 443 -e sh /tmp/ask.$$`
+	for _, tc := range []struct {
+		name, tls, host, path, want string
+		told                        bool
+	}{
+		{"its host", echo, echo, "/headers", "200 OK", true},
+		{"a path beneath", echo, echo, "/anything/a/b", "200 OK", true},
+		{"another path", echo, echo, "/anything/b", "200 OK", false},
+		{"a path that leads out", echo, echo, "/anything/a/../b", "403", false},
+		{"the credential of another host", echo, other, "/anything/b", "403", false},
+	} {
+		var out string
+		for range 4 { // the site is not always well
+			out, _ = conform.Shell(t, p, x.ID, isle.Command{Line: "set -- " + tc.tls + " " + tc.host + " " + tc.path + "\n" + ask})
+			if strings.Contains(out, " "+tc.want) {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		if !strings.Contains(out, " "+tc.want) || strings.Contains(out, value) != tc.told {
+			t.Errorf("%s: %q", tc.name, out)
+		}
+	}
+	// A git that is installed later trusts the sidecar as well.
+	y := conform.Start(t, p, isle.Spec{Egress: &isle.Egress{Allow: []string{"github.com", "dl-cdn.alpinelinux.org"}, Deny: conform.Internal(t)}, Credentials: []isle.Credential{
+		{Name: "git", Host: "github.com", Methods: []string{"GET"}, Paths: []string{"/isle-test/none"}, Header: "Authorization", Value: value},
+	}})
+	if out, s := conform.Shell(t, p, y.ID, isle.Command{Line: "apk add -q git && git ls-remote https://github.com/octocat/Hello-World.git HEAD", Timeout: time.Minute}); s.Exit != 0 {
+		t.Errorf("git: %s", out)
+	}
+	// Without what the sidecar decrypts, it is told nothing either.
+	out, _ := conform.Shell(t, p, x.ID, isle.Command{Line: "cat /proc/[0-9]*/environ | tr '\\0' '\\n'; cat /etc/isle* ; wget -T 5 -q -O - http://127.0.0.1:18080/credential-vault; wget -T 10 -q -O - http://" + echo + "/headers"})
+	if strings.Contains(out, value) || !strings.Contains(out, "401") {
+		t.Errorf("the sandbox has the value: %q", out)
+	}
+	for _, name := range []string{box(x.ID), sidecar(x.ID)} {
+		b, err := exec.Command("sh", "-c", "docker -H unix://"+p.c.Socket+" inspect "+name+"; docker -H unix://"+p.c.Socket+" logs "+name+" 2>&1").Output()
+		if err != nil || strings.Contains(string(b), value) {
+			t.Errorf("Docker has the value of %s, %v", name, err)
+		}
+	}
+	if err := p.CheckEgress(t.Context(), x.ID, isle.Egress{Allow: []string{echo, other}, Deny: conform.Internal(t)}); err != nil {
+		t.Error(err)
+	}
+}
+
 // However often and at once a request is made, it gets one sandbox.
 func TestLocalOnce(t *testing.T) {
 	t.Parallel()

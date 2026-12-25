@@ -19,6 +19,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `ErrTooLarge`: an answer longer than the adapter reads.
 - `opensandbox/docker`: a provider that starts sandboxes on a Docker Engine by itself, with OpenSandbox's agent and network sidecar and without its server. The agent and the sidecar ask for tokens that the sandbox does not know, the agent is mounted read-only, and a sidecar that dies is not started again. It needs Docker 28.
+- `Credential` and `Spec.Credentials`: headers that the provider adds to some of a sandbox's HTTPS requests, whose values nothing in the sandbox reads. `opensandbox/docker` offers it.
 - `Reaper`: a provider that deletes expired sandboxes only when it is told to, such as `opensandbox/docker`.
 - `Porter` and `Capabilities.Ports`: where HTTP requests and WebSockets for a port of a sandbox go. opensandbox: `Port` leads through the agent that Docker publishes on loopback, and refuses the ports of OpenSandbox itself.
 
