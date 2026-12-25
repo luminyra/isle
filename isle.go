@@ -91,6 +91,8 @@ type Capabilities struct {
 	// Background, Files, Extend and Egress report support for [Commander],
 	// [Files], [Extender] and [EgressChecker] with Spec.Egress.
 	Background, Files, Extend, Egress bool
+	// Ports reports support for [Porter].
+	Ports bool
 }
 
 // Spec describes an instance to create.
@@ -282,6 +284,21 @@ type Files interface {
 	Remove(ctx context.Context, id, path string) error
 }
 
+// Porter leads to what listens in an instance.
+type Porter interface {
+	// Port returns the URL beneath which the provider passes HTTP requests
+	// and WebSockets on to a TCP port of the instance, to a program that
+	// listens on 127.0.0.1 or on every address. It does not say whether one
+	// does. Ask again for each request: the URL of an instance that is gone
+	// may become another's.
+	//
+	// The URL is for the controller alone: nothing behind it asks who calls,
+	// and a path with ".." may lead to another port. Ports that the provider
+	// uses itself are ErrInvalid, and ErrUnsupported means that they cannot
+	// be reached from here.
+	Port(ctx context.Context, id string, port int) (*url.URL, error)
+}
+
 // ValidPath reports whether p is an absolute, clean path of at most 4096
 // bytes without control characters.
 func ValidPath(p string) bool {
@@ -306,6 +323,7 @@ func (s Spec) Validate(c Capabilities) error {
 		r.Background && !c.Background,
 		r.Files && !c.Files,
 		r.Extend && !c.Extend,
+		r.Ports && !c.Ports,
 		(r.Egress || s.Egress != nil) && !c.Egress:
 		return ErrUnsupported
 	}

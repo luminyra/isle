@@ -22,7 +22,7 @@ func TestCommandError(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	good := Spec{Request: "r", Template: "t", Image: "i", CPU: 1, MemoryMiB: 128, Expires: time.Now().Add(time.Hour)}
-	all := Capabilities{Background: true, Files: true, Extend: true, Egress: true}
+	all := Capabilities{Background: true, Files: true, Extend: true, Egress: true, Ports: true}
 	for name, tc := range map[string]struct {
 		change func(*Spec)
 		caps   Capabilities
