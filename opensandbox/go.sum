@@ -1,6 +1,6 @@
 github.com/alibaba/OpenSandbox/sdks/sandbox/go v1.3.1 h1:BeooBzY8X72xok+jDEU19Ph0aXMEGb7fbh9Y1yRm0Hk=
 github.com/alibaba/OpenSandbox/sdks/sandbox/go v1.3.1/go.mod h1:k98LWeh900tfgXIe6NV1OQao1mVbN7iXZkEJL4V+xTE=
-github.com/luminyra/isle v0.5.1-0.20261225134601-6bb2a87e5a9d h1:B1DvdOS/9fOr1GUdW7pAG6YqdbCCiSxQ2X2hNwTW5Y8=
-github.com/luminyra/isle v0.5.1-0.20261225134601-6bb2a87e5a9d/go.mod h1:Vd2lgSEc0u3kEtvLwApxvpDcYs89zbKkNcFKk2ptHoQ=
+github.com/luminyra/isle v0.5.1-0.20261225175921-33c9e1624ccd h1:38P7lWK3bwAp3eiTbaK5G6RcfSq6s+HvqAk7UbzeSTQ=
+github.com/luminyra/isle v0.5.1-0.20261225175921-33c9e1624ccd/go.mod h1:Vd2lgSEc0u3kEtvLwApxvpDcYs89zbKkNcFKk2ptHoQ=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=

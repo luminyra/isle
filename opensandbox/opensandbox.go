@@ -3,11 +3,7 @@
 package opensandbox
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"strconv"
@@ -16,6 +12,7 @@ import (
 
 	osb "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
 	"github.com/luminyra/isle"
+	"github.com/luminyra/isle/opensandbox/internal/agent"
 )
 
 // Provider manages containers on one OpenSandbox server.
@@ -24,9 +21,9 @@ type Provider struct {
 	base, key string
 	owner     string
 	isolation string
-	// http bounds each call and what it reads; transfer bounds neither, for
-	// the content of files, which callers bound.
-	http, transfer *http.Client
+	http      *http.Client
+	// Agents runs the commands and moves the files.
+	agent.Agents
 }
 
 // Option configures a [Provider].
@@ -55,13 +52,14 @@ func New(origin, key, owner string, opts ...Option) (*Provider, error) {
 		return nil, isle.ErrInvalid
 	}
 	transfer := &http.Client{CheckRedirect: h.CheckRedirect, Transport: h.Transport}
-	h.Transport = bounded{cmp.Or(h.Transport, http.DefaultTransport)}
+	h.Transport = agent.Bounded{Next: h.Transport}
 	p := &Provider{
 		// No cache of endpoints: the port of a sandbox that is gone may be
 		// another's by now.
 		api: osb.NewLifecycleClientWithCache(origin+"/v1", key, nil, osb.WithHTTPClient(h)), base: origin + "/v1", key: key,
-		owner: owner, isolation: "container", http: h, transfer: transfer,
+		owner: owner, isolation: "container", http: h,
 	}
+	p.Agents = agent.Agents{Find: p.find, HTTP: h, Transfer: transfer}
 	for _, o := range opts {
 		o(p)
 	}
@@ -86,16 +84,6 @@ func (p *Provider) Capabilities(context.Context) (isle.Capabilities, error) {
 	return isle.Capabilities{Isolation: p.isolation, Commands: true, AutoDelete: true, Background: true, Files: true, Extend: true, Egress: true, Ports: true}, nil
 }
 
-func classify(err error) error {
-	if err == nil {
-		return nil
-	}
-	if api, ok := errors.AsType[*osb.APIError](err); ok {
-		return isle.StatusError(api.StatusCode)
-	}
-	return fmt.Errorf("%w: %w", isle.ErrUnknown, err)
-}
-
 // state maps a sandbox state onto the isle State constants.
 func state(s osb.SandboxState) string {
 	switch v := strings.ToLower(string(s)); v {
@@ -114,7 +102,7 @@ func state(s osb.SandboxState) string {
 
 func info(x *osb.SandboxInfo, err error) (isle.Instance, error) {
 	if err != nil {
-		return isle.Instance{}, classify(err)
+		return isle.Instance{}, agent.Classify(err)
 	}
 	if x == nil || !isle.ValidID(x.ID) {
 		return isle.Instance{}, isle.ErrUnknown
@@ -133,7 +121,7 @@ func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, erro
 	if err := s.Validate(caps); err != nil {
 		return isle.Instance{}, err
 	}
-	if reserved(s.Env) {
+	if agent.Reserved(s.Env) {
 		return isle.Instance{}, isle.ErrInvalid
 	}
 	timeout := int(time.Until(s.Expires)/time.Second) + 1
@@ -152,7 +140,7 @@ func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, erro
 		Image: &osb.ImageSpec{URI: s.Image}, Entrypoint: []string{"/bin/sh", "-c", "while :; do sleep 3600; done"},
 		ResourceLimits: limits,
 		Env:            env,
-		NetworkPolicy:  policy(s.Egress),
+		NetworkPolicy:  agent.Policy(s.Egress),
 		Timeout:        &timeout,
 		Metadata:       map[string]string{isle.OwnerLabel: p.owner, isle.RequestLabel: s.Request, isle.TemplateLabel: s.Template},
 	}))
@@ -174,7 +162,7 @@ func (p *Provider) FindByRequest(ctx context.Context, key string) (isle.Instance
 	labels := map[string]string{isle.OwnerLabel: p.owner, isle.RequestLabel: key}
 	list, err := p.api.ListSandboxes(ctx, osb.ListOptions{Metadata: labels, PageSize: 2})
 	if err != nil {
-		return isle.Instance{}, classify(err)
+		return isle.Instance{}, agent.Classify(err)
 	}
 	if len(list.Items) == 0 {
 		return isle.Instance{}, isle.ErrMissing
@@ -191,90 +179,8 @@ func (p *Provider) Delete(ctx context.Context, id string) error {
 	if !isle.ValidID(id) {
 		return isle.ErrInvalid
 	}
-	return classify(p.api.DeleteSandbox(ctx, id))
+	return agent.Classify(p.api.DeleteSandbox(ctx, id))
 }
-
-// Exec runs a shell command in the sandbox and returns its standard output,
-// without the newline at its end.
-// A command that exits with a nonzero code returns an *isle.CommandError.
-func (p *Provider) Exec(ctx context.Context, id, command string) (string, error) {
-	if !isle.ValidID(id) || command == "" {
-		return "", isle.ErrInvalid
-	}
-	api := osb.NewExecdClient(p.base+"/sandboxes/"+id+"/proxy/44772", "", osb.WithHTTPClient(p.http), osb.WithHeaders(map[string]string{"OPEN-SANDBOX-API-KEY": p.key}))
-	var out, stderr strings.Builder
-	var done, failed, separator bool
-	exit := -1
-	err := api.RunCommand(ctx, osb.RunCommandRequest{Command: command, Timeout: 15000}, func(ev osb.StreamEvent) error {
-		var msg struct {
-			Type, Text string
-			Exit       *int `json:"exit_code"`
-			EValue     string
-			Error      *struct {
-				EValue string
-				Exit   *int `json:"exit_code"`
-			}
-		}
-		if err := json.Unmarshal([]byte(ev.Data), &msg); err != nil {
-			return fmt.Errorf("%w: decode event: %w", isle.ErrUnknown, err)
-		}
-		switch msg.Type {
-		case "stdout":
-			// Mirror SDK Execution.Text while enforcing the cap during streaming.
-			if separator {
-				out.WriteByte('\n')
-			}
-			if out.Len()+len(msg.Text) > maxOutput {
-				return errTooLong
-			}
-			out.WriteString(msg.Text)
-			separator = !strings.HasSuffix(msg.Text, "\n") && !strings.HasSuffix(msg.Text, "\r")
-		case "stderr":
-			if n := maxStderr - stderr.Len(); n > 0 {
-				stderr.WriteString(msg.Text[:min(n, len(msg.Text))])
-			}
-		case "error":
-			failed = true
-			value, code := msg.EValue, (*int)(nil)
-			if msg.Error != nil {
-				value, code = msg.Error.EValue, msg.Error.Exit
-			}
-			if code != nil {
-				exit = *code
-			} else if n, err := strconv.Atoi(value); err == nil {
-				exit = n
-			}
-		case "execution_complete":
-			done = true
-			if msg.Exit != nil && exit < 0 {
-				exit = *msg.Exit
-			}
-			failed = failed || exit != 0 && msg.Exit != nil
-		}
-		return nil
-	})
-	// Agents before release-1.3.0 leave out the newline that ends a line.
-	stdout := strings.TrimSuffix(out.String(), "\n")
-	switch {
-	case errors.Is(err, errTooLong):
-		return "", err
-	case failed:
-		return "", &isle.CommandError{Exit: exit, Stdout: stdout, Stderr: stderr.String()}
-	case err != nil:
-		return "", fmt.Errorf("%w: %w", isle.ErrUnknown, err)
-	case !done:
-		return "", fmt.Errorf("%w: the output stream ended before the command did", isle.ErrUnknown)
-	}
-	return stdout, nil
-}
-
-// Output limits of Exec.
-const (
-	maxOutput = 1 << 20
-	maxStderr = 64 << 10
-)
-
-var errTooLong = fmt.Errorf("%w: the output exceeds 1 MiB", isle.ErrCommand)
 
 // BackendID identifies the control plane and the owner, within which requests
 // are found, without disclosing the API key.

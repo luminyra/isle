@@ -136,9 +136,9 @@ func TestListing(t *testing.T) {
 		{"nothing", `[]`, 0, nil},
 		{"null", `null`, 0, nil},
 		{"a file", `[{"path":"/a","type":"file","size":3,"mode":644}]`, 1, nil},
-		{"as many as allowed", entries(maxEntries), maxEntries, nil},
-		{"one more", entries(maxEntries + 1), 0, isle.ErrTooLarge},
-		{"a long name", `[{"path":"` + strings.Repeat("x", maxListing) + `"}]`, 0, isle.ErrTooLarge},
+		{"as many as allowed", entries(5000), 5000, nil},
+		{"one more", entries(5000 + 1), 0, isle.ErrTooLarge},
+		{"a long name", `[{"path":"` + strings.Repeat("x", 1<<20) + `"}]`, 0, isle.ErrTooLarge},
 		{"cut off", `[{"path":"/a"}`, 0, isle.ErrUnknown},
 		{"another kind", `{"path":"/a"}`, 0, isle.ErrUnknown},
 	} {
@@ -168,7 +168,7 @@ func TestUploadMode(t *testing.T) {
 	for info, want := range map[string]string{
 		`{"/a":{"path":"/a","mode":755}}`: `"mode":755`,
 		`{}`:                              `"mode":644`,
-		`{"/a":"` + strings.Repeat("x", maxListing) + `"}`: `"mode":644`,
+		`{"/a":"` + strings.Repeat("x", 1<<20) + `"}`: `"mode":644`,
 	} {
 		var sent []byte
 		p := serve(t, func(w http.ResponseWriter, r *http.Request) {

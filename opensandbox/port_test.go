@@ -35,7 +35,7 @@ func TestPort(t *testing.T) {
 				fmt.Fprintf(w, `{"endpoint":%q}`, tc.endpoint)
 			})
 			u, err := p.Port(t.Context(), "one", tc.port)
-			if !errors.Is(err, tc.err) || err == nil && u.String() != tc.want {
+			if !errors.Is(err, tc.err) || err == nil && u.URL.String() != tc.want {
 				t.Errorf("%v, %v", u, err)
 			}
 		})
