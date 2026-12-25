@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -325,6 +326,48 @@ func TestLocalEgress(t *testing.T) {
 	}
 }
 
+// TestLocalPort reaches programs that listen on the sandbox's loopback alone,
+// also in a sandbox that reaches nothing itself.
+func TestLocalPort(t *testing.T) {
+	p, start := local(t)
+	x := start(isle.Spec{Egress: &isle.Egress{Deny: isle.Internal()}})
+	const answer = `printf 'HTTP/1.0 200 OK\r\nSet-Cookie: a=b\r\n\r\n'; while read -r l && [ "$l" != "$(printf '\r')" ]; do echo "$l"; done`
+	if err := p.Upload(t.Context(), x.ID, "/answer", strings.NewReader("#!/bin/sh\n"+answer+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []string{"3000", "8080"} {
+		if _, err := p.Start(t.Context(), x.ID, isle.Command{Line: "exec nc -lk -s 127.0.0.1 -p " + port + " -e sh /answer", Timeout: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, port := range []int{3000, 8080} {
+		u, err := p.Port(t.Context(), x.ID, port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var status int
+		var got, cookie string
+		for deadline := time.Now().Add(10 * time.Second); status != http.StatusOK && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u.JoinPath("page").String()+"?q=1", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header.Set("Cookie", "session=1")
+			r.Header.Set("Authorization", "Basic x")
+			res, err := http.DefaultClient.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			status, got, cookie = res.StatusCode, string(b), res.Header.Get("Set-Cookie")
+		}
+		if status != http.StatusOK || cookie != "a=b" || !strings.Contains(got, "GET /page?q=1 ") || !strings.Contains(got, "Cookie: session=1") || !strings.Contains(got, "Authorization: Basic x") {
+			t.Errorf("port %d: %d, cookie %q, %q", port, status, cookie, got)
+		}
+	}
+}
+
 func TestLocal(t *testing.T) {
 	if os.Getenv("ISLE_ORIGIN") == "" {
 		t.Skip("run sh local.sh go test -v -run TestLocal")
@@ -348,7 +391,10 @@ func TestLocal(t *testing.T) {
 	for ctx.Err() == nil {
 		found, err := p.FindByRequest(ctx, key)
 		if err == nil && found.ID == x.ID && found.State == "running" {
-			break
+			// The agent takes a moment longer.
+			if _, err := p.List(ctx, x.ID, "/"); err == nil {
+				break
+			}
 		}
 		if found.State == "failed" {
 			t.Fatal(found)

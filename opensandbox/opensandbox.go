@@ -57,7 +57,9 @@ func New(origin, key, owner string, opts ...Option) (*Provider, error) {
 	transfer := &http.Client{CheckRedirect: h.CheckRedirect, Transport: h.Transport}
 	h.Transport = bounded{cmp.Or(h.Transport, http.DefaultTransport)}
 	p := &Provider{
-		api: osb.NewLifecycleClient(origin+"/v1", key, osb.WithHTTPClient(h)), base: origin + "/v1", key: key,
+		// No cache of endpoints: the port of a sandbox that is gone may be
+		// another's by now.
+		api: osb.NewLifecycleClientWithCache(origin+"/v1", key, nil, osb.WithHTTPClient(h)), base: origin + "/v1", key: key,
 		owner: owner, isolation: "container", http: h, transfer: transfer,
 	}
 	for _, o := range opts {
@@ -75,12 +77,13 @@ var (
 	_ isle.Extender      = (*Provider)(nil)
 	_ isle.EgressChecker = (*Provider)(nil)
 	_ isle.Versioner     = (*Provider)(nil)
+	_ isle.Porter        = (*Provider)(nil)
 )
 
 // Capabilities reports what the adapter supports. Whether the server enforces
 // a network policy shows only on an instance: see [Provider.CheckEgress].
 func (p *Provider) Capabilities(context.Context) (isle.Capabilities, error) {
-	return isle.Capabilities{Isolation: p.isolation, Commands: true, AutoDelete: true, Background: true, Files: true, Extend: true, Egress: true}, nil
+	return isle.Capabilities{Isolation: p.isolation, Commands: true, AutoDelete: true, Background: true, Files: true, Extend: true, Egress: true, Ports: true}, nil
 }
 
 func classify(err error) error {

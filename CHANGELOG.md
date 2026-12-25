@@ -18,6 +18,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - opensandbox: all of the above. `WithIsolation("kata")` states how the server isolates its sandboxes, which its API does not report.
 
 - `ErrTooLarge`: an answer longer than the adapter reads.
+- `Porter` and `Capabilities.Ports`: where HTTP requests and WebSockets for a port of a sandbox go. opensandbox: `Port` leads through the agent that Docker publishes on loopback, and refuses the ports of OpenSandbox itself.
 
 ### Changed
 

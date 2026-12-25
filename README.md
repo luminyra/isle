@@ -41,6 +41,7 @@ a `Spec` can require it.
 | `Commander` | Starts a command in the background, returns its ID, reads its combined output from a byte offset, reports its exit code, cancels it and its children |
 | `Files` | Uploads, downloads, lists and removes files, without a limit on size |
 | `Extender` | Sets a later expiry |
+| `Porter` | Says where HTTP requests and WebSockets for a port of a sandbox go |
 | `EgressChecker` | Confirms that a sandbox's network policy is in effect |
 
 `Start` that returns ErrUnknown may have started the command. Never run it
@@ -56,6 +57,14 @@ the sandbox unless it returns nil. With OpenSandbox this requires
 address directly, among them the unauthenticated agent of every other sandbox
 on the bridge, where it can run commands as root. A sandbox without a policy
 can do the same, so do not share a server with an application that creates them.
+
+`Port` returns a URL that asks nobody who they are, for a controller that does.
+With OpenSandbox it is the port on loopback where Docker publishes the
+sandbox's agent, so the server must run on the same machine; the server's own
+proxy drops cookies and the `Authorization` header. The ports 44772, 18080 and
+18081 are OpenSandbox's own and refused. Refuse paths with `..` before you pass
+a request on: they could lead to another port, and so to the agent, which runs
+commands as root.
 
 `Spec.DiskMiB` is passed on, but Docker enforces it only on some storage
 drivers. Without support the server either refuses the sandbox or ignores the
