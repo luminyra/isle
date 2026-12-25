@@ -18,6 +18,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - opensandbox: all of the above. `WithIsolation("kata")` states how the server isolates its sandboxes, which its API does not report.
 
 - `ErrTooLarge`: an answer longer than the adapter reads.
+- `opensandbox/docker`: a provider that starts sandboxes on a Docker Engine by itself, with OpenSandbox's agent and network sidecar and without its server. The agent and the sidecar ask for tokens that the sandbox does not know, the agent is mounted read-only, and a sidecar that dies is not started again. It needs Docker 28.
+- `Reaper`: a provider that deletes expired sandboxes only when it is told to, such as `opensandbox/docker`.
 - `Porter` and `Capabilities.Ports`: where HTTP requests and WebSockets for a port of a sandbox go. opensandbox: `Port` leads through the agent that Docker publishes on loopback, and refuses the ports of OpenSandbox itself.
 
 ### Changed
@@ -34,6 +36,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - opensandbox: use the agent `opensandbox/execd:release-1.3.0` or later. `v1.1.0`, which the example configuration of server 1.3.0 names, keeps a connection and about 50 KB of the sandbox's memory for every request. `local.sh` runs the former.
 - opensandbox: a background command that uses up the sandbox's memory is ended itself. Before, the kernel now and then chose the sandbox.
 - opensandbox: `Exec` returns the output without the newline at its end, whichever release of the agent runs.
+- opensandbox: `Exec`, `Commander` and `Files` are now methods of an embedded value, which `opensandbox/docker` shares. Calls stay the same.
 - opensandbox requires the isle release with the contracts above.
 
 ## [opensandbox 0.3.0] - 2026-12-23

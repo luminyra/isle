@@ -286,17 +286,33 @@ type Files interface {
 
 // Porter leads to what listens in an instance.
 type Porter interface {
-	// Port returns the URL beneath which the provider passes HTTP requests
-	// and WebSockets on to a TCP port of the instance, to a program that
-	// listens on 127.0.0.1 or on every address. It does not say whether one
-	// does. Ask again for each request: the URL of an instance that is gone
-	// may become another's.
+	// Port returns the way by which the provider passes HTTP requests and
+	// WebSockets on to a TCP port of the instance, to a program that listens on
+	// 127.0.0.1 or on every address. It does not say whether one does. Ask
+	// again for each request: the way to an instance that is gone may become
+	// another's.
 	//
-	// The URL is for the controller alone: nothing behind it asks who calls,
-	// and a path with ".." may lead to another port. Ports that the provider
-	// uses itself are ErrInvalid, and ErrUnsupported means that they cannot
-	// be reached from here.
-	Port(ctx context.Context, id string, port int) (*url.URL, error)
+	// The way is for the controller alone: whoever has it is let in, and a path
+	// with ".." may lead to another port. Ports that the provider uses itself
+	// are ErrInvalid, and ErrUnsupported means that they cannot be reached from
+	// here.
+	Port(ctx context.Context, id string, port int) (Route, error)
+}
+
+// Route is where requests for a port of an instance go.
+type Route struct {
+	// URL is what the path of a request is appended to.
+	URL *url.URL
+	// Header is set on each request, in place of what the request has. The
+	// program sees it: it opens its own instance and no other.
+	Header http.Header
+}
+
+// Reaper is a provider that deletes expired instances only when it is told to.
+type Reaper interface {
+	// Reap deletes the owner's instances whose expiry has passed, and what a
+	// creation left behind that did not end. Call it every minute or so.
+	Reap(ctx context.Context) error
 }
 
 // ValidPath reports whether p is an absolute, clean path of at most 4096

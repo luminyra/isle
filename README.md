@@ -4,32 +4,67 @@
 
 Go provider contracts for trusted, versioned templates. The root module uses
 only the standard library and holds the contracts and shared helpers. The
-OpenSandbox adapter, built on the official OpenSandbox Go SDK, is the separate
-module `github.com/luminyra/isle/opensandbox`. Run `make check` for the tests and
-mock contracts in both modules. With uv, Go 1.27, Python 3, Docker, curl and
-OpenSSL, pull alpine:3.23, opensandbox/execd:v1.1.0 and opensandbox/egress:v1.1.7, then run
-`cd opensandbox && sh local.sh go test -count=1 -v -run TestLocal`. Expect PASS after about a minute and a half:
-the tests run and cancel commands, copy files, outlive an expiry and try networks a
-sandbox must not reach. The script creates an authenticated loopback
-OpenSandbox 1.3.0 server with temporary SQLite state and removes it on exit.
-Run only against an isolated local Docker engine. If interrupted, check
-the `isle-owner` label and remove only your test instance, whose owner is `isle-test`. Cached images stay.
+module `github.com/luminyra/isle/opensandbox` has two adapters, which share the
+code that talks to a sandbox:
+
+- `opensandbox/docker` starts sandboxes on a Docker Engine of its own machine.
+  It uses OpenSandbox's agent and network sidecar, and no server.
+- `opensandbox` uses an OpenSandbox server, through the official Go SDK.
+
+Run `make check` for the tests of both modules. The tests with real sandboxes
+need Docker 28 or later, and take under two minutes:
+
+```sh
+cd opensandbox
+ISLE_DOCKER=/var/run/docker.sock go test -count=1 -v -run TestLocal ./docker
+sh local.sh go test -count=1 -v -run TestLocal .   # the server's; needs uv, Python 3, curl and OpenSSL
+```
+
+They run and cancel commands, copy files, outlive an expiry and try networks that
+a sandbox must not reach. `local.sh` starts an OpenSandbox 1.3.0 server on
+loopback and removes it on exit. If a run is interrupted, remove the containers
+whose label `isle-owner` starts with `isle-test`. Cached images stay.
 
 <p align="center"><img src="https://images.luminyra.dev/luminyra/github/isle/cover.webp" alt="A pine and a red pennant stand on a small island above the waves." width="640"></p>
 
-| Adapter | Implemented | Lifecycle owner |
+| Adapter | Needs | Who deletes an expired sandbox |
 |---|---|---|
-| [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) Docker bridge, module `isle/opensandbox` | Official Go SDK v1.3.1, container, foreground and background commands, files, extension and egress policies via the server's proxy | Server timeout plus Atoll verification |
+| `isle/opensandbox/docker` | Docker 28 or later on the same machine | The controller, by calling `Reap` |
+| `isle/opensandbox` | An [OpenSandbox](https://github.com/opensandbox-group/OpenSandbox) server 1.3.0 with Docker | The server |
+
+Both offer foreground and background commands, files, extension, ports and egress policies.
 
 Run <code>cd opensandbox && go test -v -run TestProvider</code> to follow this example with the mock OpenSandbox server.
 
 <p align="center"><a href="https://images.luminyra.dev/luminyra/github/isle/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/isle/demo.webp" alt="Both mock providers create running instance one for request req. Looking up the request finds the same instance. After deletion, Get returns ErrMissing." width="760"></a></p>
 
-The adapter offers no snapshots or pause. A container shares the host's kernel:
+Neither adapter offers snapshots or pause. A container shares the host's kernel:
 run only code of people you trust on it. Provider keys stay in the
 controller. Keep credentials out of images, tags, shell input, environment
 variables and files. OpenSandbox Credential Vault is not enabled. Use Coffer
 for approved operations.
+
+## Without a server
+
+`docker.New(docker.Config{Owner: "atoll"})` needs the socket of the Docker Engine,
+which makes its user root on the machine. A sandbox is two containers. The
+sidecar owns the network, enforces the policy and publishes the agent on
+loopback; the sandbox shares that network, has no right to change it, and starts
+once the policy is in force. A sandbox takes about half a second to start and
+10 to 15 MiB of memory for both.
+
+- **Every way in asks for a token.** The agent, and with it the ports of the
+  sandbox, and the sidecar each have one, which the sandbox does not know. The
+  tokens are labels of the sidecar: whoever may use Docker reads them.
+- **The agent is read-only**, mounted from its image, so that a sandbox cannot
+  fill the disk there.
+- **A request gets one sandbox**, however often it is made: the containers' names
+  follow from the owner and the request.
+- **Nothing expires by itself.** Call `Reap` every minute or so. While the
+  controller is down, sandboxes outlive their expiry.
+- **A sidecar that dies ends the network**, and `Get` reports the sandbox as
+  failed. It is not started again: it would then allow whatever name servers the
+  sandbox wrote into `/etc/resolv.conf`, which the two share.
 
 ## Commands, files and networks
 
@@ -42,6 +77,7 @@ a `Spec` can require it.
 | `Files` | Uploads, downloads, lists and removes files, without a limit on size |
 | `Extender` | Sets a later expiry |
 | `Porter` | Says where HTTP requests and WebSockets for a port of a sandbox go |
+| `Reaper` | Deletes the sandboxes that expired, for a provider that does not by itself |
 | `EgressChecker` | Confirms that a sandbox's network policy is in effect |
 
 `Start` that returns ErrUnknown may have started the command. Never run it
@@ -58,13 +94,12 @@ address directly, among them the unauthenticated agent of every other sandbox
 on the bridge, where it can run commands as root. A sandbox without a policy
 can do the same, so do not share a server with an application that creates them.
 
-`Port` returns a URL that asks nobody who they are, for a controller that does.
-With OpenSandbox it is the port on loopback where Docker publishes the
-sandbox's agent, so the server must run on the same machine; the server's own
-proxy drops cookies and the `Authorization` header. The ports 44772, 18080 and
-18081 are OpenSandbox's own and refused. Refuse paths with `..` before you pass
-a request on: they could lead to another port, and so to the agent, which runs
-commands as root.
+`Port` returns a way for the controller alone, which must ask visitors who they
+are. It leads to the port on loopback where Docker publishes the sandbox's agent,
+so Docker must be on the same machine; an OpenSandbox server's own proxy drops
+cookies and the `Authorization` header. The ports 44772, 18080 and 18081 are
+OpenSandbox's own and refused. Refuse paths with `..` before you pass a request
+on: they could lead to another port.
 
 `Spec.DiskMiB` is passed on, but Docker enforces it only on some storage
 drivers. Without support the server either refuses the sandbox or ignores the
