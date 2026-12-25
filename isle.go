@@ -91,8 +91,9 @@ type Capabilities struct {
 	// Background, Files, Extend and Egress report support for [Commander],
 	// [Files], [Extender] and [EgressChecker] with Spec.Egress.
 	Background, Files, Extend, Egress bool
-	// Ports reports support for [Porter].
-	Ports bool
+	// Ports reports support for [Porter], and Credentials for
+	// Spec.Credentials.
+	Ports, Credentials bool
 }
 
 // Spec describes an instance to create.
@@ -116,6 +117,11 @@ type Spec struct {
 	// Egress limits the connections the instance may open. Nil leaves them
 	// unlimited, the provider's other instances and its machine included.
 	Egress *Egress
+	// Credentials are added to requests of the instance. The provider reads
+	// its HTTPS requests to their hosts, with a certificate authority that it
+	// adds to those the instance trusts. Egress must allow the hosts, and deny
+	// what it does not allow. No two may [Credential.Overlap] or share a name.
+	Credentials []Credential
 	// Expires is when the instance may go away; it must be in the future.
 	// OpenSandbox deletes the instance then.
 	Expires time.Time
@@ -330,6 +336,9 @@ func (s Spec) Validate(c Capabilities) error {
 		s.CPU < 1, s.MemoryMiB < 128, s.DiskMiB < 0, !s.Expires.After(time.Now()), !validEnv(s.Env), !s.Egress.valid():
 		return ErrInvalid
 	}
+	if err := s.validCredentials(); err != nil {
+		return err
+	}
 	r := s.Require
 	switch {
 	case r.Isolation != "" && r.Isolation != c.Isolation,
@@ -340,8 +349,105 @@ func (s Spec) Validate(c Capabilities) error {
 		r.Files && !c.Files,
 		r.Extend && !c.Extend,
 		r.Ports && !c.Ports,
+		(r.Credentials || len(s.Credentials) > 0) && !c.Credentials,
 		(r.Egress || s.Egress != nil) && !c.Egress:
 		return ErrUnsupported
+	}
+	return nil
+}
+
+// Credential is a header that the provider adds to some of an instance's
+// HTTPS requests once they left it, so that nothing in the instance reads its
+// value. It replaces a header of that name. A host that repeats in its answers
+// what it was sent gives the value away.
+type Credential struct {
+	// Name tells the credentials of an instance apart, as [ValidID] has it.
+	Name string
+	// Host is the one host that gets the header, on port 443. The instance's
+	// Egress must allow it.
+	Host string
+	// Methods and Paths limit the requests that get it. A path is matched
+	// without its query, and one that ends in * covers all that start with
+	// what precedes. Both are required: Paths of "/*" is the whole host.
+	Methods, Paths []string
+	// Header is the name of the header, and Value all of its value, such as
+	// "Bearer …".
+	Header, Value string
+}
+
+// The headers that say where a request goes or how it is framed.
+var fixedHeaders = []string{
+	"host", "content-length", "content-type", "transfer-encoding", "connection", "upgrade", "te", "trailer",
+	"proxy-authorization", "proxy-authenticate", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
+}
+
+var (
+	token = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$")
+	upper = regexp.MustCompile("^[A-Z]{1,32}$")
+)
+
+// Validate returns ErrInvalid for a credential that no provider takes. The
+// error never has the value in it.
+func (c Credential) Validate() error {
+	switch {
+	case !ValidID(c.Name):
+		return fmt.Errorf("%w: a credential's name", ErrInvalid)
+	case !ValidDomain(c.Host) || strings.HasPrefix(c.Host, "*"):
+		return fmt.Errorf("%w: a credential is for one host, by its name", ErrInvalid)
+	case len(c.Methods) == 0 || slices.ContainsFunc(c.Methods, func(m string) bool { return !upper.MatchString(m) }):
+		return fmt.Errorf("%w: a credential's methods, such as GET", ErrInvalid)
+	case len(c.Paths) == 0 || slices.ContainsFunc(c.Paths, func(p string) bool { return !validPattern(p) }):
+		return fmt.Errorf("%w: a credential's paths start with / and have * at the end only", ErrInvalid)
+	case !token.MatchString(c.Header) || slices.Contains(fixedHeaders, strings.ToLower(c.Header)):
+		return fmt.Errorf("%w: a credential's header", ErrInvalid)
+	case c.Value == "" || len(c.Value) > 16<<10 || strings.TrimSpace(c.Value) != c.Value ||
+		strings.ContainsFunc(c.Value, func(r rune) bool { return r < ' ' || r > '~' }):
+		return fmt.Errorf("%w: a credential's value must be printable ASCII without spaces around it", ErrInvalid)
+	}
+	return nil
+}
+
+func validPattern(p string) bool {
+	return strings.HasPrefix(p, "/") && len(p) <= 1024 && !strings.Contains(p[:len(p)-1], "*") &&
+		!strings.Contains(p, "/../") && !strings.HasSuffix(p, "/..") &&
+		!strings.ContainsFunc(p, func(r rune) bool { return r <= ' ' || r > '~' || r == '?' || r == '#' || r == '%' || r == '\\' })
+}
+
+// Overlap reports whether one request could get the header from both c and d.
+func (c Credential) Overlap(d Credential) bool {
+	return strings.EqualFold(c.Host, d.Host) && strings.EqualFold(c.Header, d.Header) &&
+		slices.ContainsFunc(c.Methods, func(m string) bool { return slices.Contains(d.Methods, m) }) &&
+		slices.ContainsFunc(c.Paths, func(p string) bool {
+			return slices.ContainsFunc(d.Paths, func(q string) bool { return covers(p, q) || covers(q, p) })
+		})
+}
+
+func covers(p, q string) bool {
+	start, any := strings.CutSuffix(p, "*")
+	return p == q || any && strings.HasPrefix(q, start)
+}
+
+// allows reports whether the instance reaches a host by its name.
+func (e *Egress) allows(host string) bool {
+	return e != nil && !e.Public && slices.ContainsFunc(e.Allow, func(a string) bool {
+		above, any := strings.CutPrefix(a, "*")
+		return a == host || any && strings.HasSuffix(host, above)
+	})
+}
+
+func (s Spec) validCredentials() error {
+	for i, c := range s.Credentials {
+		if err := c.Validate(); err != nil {
+			return err
+		}
+		if !s.Egress.allows(c.Host) {
+			return fmt.Errorf("%w: credential %s is for a host that is not allowed by its name", ErrInvalid, c.Name)
+		}
+		for _, d := range s.Credentials[:i] {
+			if c.Name == d.Name || c.Overlap(d) {
+				return fmt.Errorf("%w: credentials %s and %s are for the same requests", ErrInvalid, d.Name, c.Name)
+			}
+		}
 	}
 	return nil
 }

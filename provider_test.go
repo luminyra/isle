@@ -22,7 +22,12 @@ func TestCommandError(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	good := Spec{Request: "r", Template: "t", Image: "i", CPU: 1, MemoryMiB: 128, Expires: time.Now().Add(time.Hour)}
-	all := Capabilities{Background: true, Files: true, Extend: true, Egress: true, Ports: true}
+	all := Capabilities{Background: true, Files: true, Extend: true, Egress: true, Ports: true, Credentials: true}
+	git := Credential{Name: "git", Host: "git.example.com", Methods: []string{"GET"}, Paths: []string{"/*"}, Header: "Authorization", Value: "x"}
+	with := func(e *Egress, list ...Credential) func(*Spec) {
+		return func(s *Spec) { s.Egress, s.Credentials = e, list }
+	}
+	named := &Egress{Allow: []string{"*.example.com"}}
 	for name, tc := range map[string]struct {
 		change func(*Spec)
 		caps   Capabilities
@@ -35,6 +40,12 @@ func TestValidate(t *testing.T) {
 		"address allowed":    {func(s *Spec) { s.Egress = &Egress{Allow: []string{"10.0.0.1"}} }, all, ErrInvalid},
 		"invalid deny":       {func(s *Spec) { s.Egress = &Egress{Deny: make([]netip.Prefix, 1)} }, all, ErrInvalid},
 		"policy not offered": {func(s *Spec) { s.Egress = &Egress{} }, Capabilities{}, ErrUnsupported},
+		"credentials":        {with(named, git), all, nil},
+		"without a policy":   {with(nil, git), all, ErrInvalid},
+		"for all to reach":   {with(&Egress{Public: true}, git), all, ErrInvalid},
+		"for another host":   {with(&Egress{Allow: []string{"example.com", "*.git.example.com"}}, git), all, ErrInvalid},
+		"the same twice":     {with(named, git, git), all, ErrInvalid},
+		"no injection":       {with(named, git), Capabilities{Egress: true}, ErrUnsupported},
 		"files not offered":  {func(s *Spec) { s.Require.Files = true }, Capabilities{}, ErrUnsupported},
 	} {
 		s := good
@@ -55,6 +66,57 @@ func TestValidate(t *testing.T) {
 	for s, want := range map[string]bool{"/": true, "/a b/ü": true, "a": false, "/a/": false, "/a/../b": false, "/a\nb": false, "": false} {
 		if ValidPath(s) != want {
 			t.Errorf("ValidPath(%q) = %v", s, !want)
+		}
+	}
+}
+
+func TestCredential(t *testing.T) {
+	good := Credential{Name: "git", Host: "github.com", Methods: []string{"GET"}, Paths: []string{"/a/*", "/b"}, Header: "Authorization", Value: "Bearer x"}
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Credential){
+		"no name":             func(c *Credential) { c.Name = "" },
+		"many hosts":          func(c *Credential) { c.Host = "*.github.com" },
+		"an address":          func(c *Credential) { c.Host = "10.0.0.1" },
+		"no methods":          func(c *Credential) { c.Methods = nil },
+		"a method":            func(c *Credential) { c.Methods = []string{"get"} },
+		"no paths":            func(c *Credential) { c.Paths = nil },
+		"a relative path":     func(c *Credential) { c.Paths = []string{"a"} },
+		"an empty path":       func(c *Credential) { c.Paths = []string{""} },
+		"a star inside":       func(c *Credential) { c.Paths = []string{"/a/*/b"} },
+		"a query":             func(c *Credential) { c.Paths = []string{"/a?b=c"} },
+		"a path upwards":      func(c *Credential) { c.Paths = []string{"/a/../b"} },
+		"no header":           func(c *Credential) { c.Header = "" },
+		"two headers":         func(c *Credential) { c.Header = "A\r\nB" },
+		"the host's header":   func(c *Credential) { c.Header = "Host" },
+		"no value":            func(c *Credential) { c.Value = "" },
+		"a line end":          func(c *Credential) { c.Value = "x\n" },
+		"a header in a value": func(c *Credential) { c.Value = "x\r\nHost: y" },
+	} {
+		c := good
+		change(&c)
+		if err := c.Validate(); !errors.Is(err, ErrInvalid) || c.Value != "" && strings.Contains(err.Error(), c.Value) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		change func(*Credential)
+		want   bool
+	}{
+		"itself":         {func(*Credential) {}, true},
+		"beneath":        {func(c *Credential) { c.Paths = []string{"/a/x/*"} }, true},
+		"above":          {func(c *Credential) { c.Paths = []string{"/*"} }, true},
+		"beside":         {func(c *Credential) { c.Paths = []string{"/ab", "/b/c"} }, false},
+		"another method": {func(c *Credential) { c.Methods = []string{"POST"} }, false},
+		"another header": {func(c *Credential) { c.Header = "X-Key" }, false},
+		"same header":    {func(c *Credential) { c.Header = "authorization" }, true},
+		"another host":   {func(c *Credential) { c.Host = "gitlab.com" }, false},
+	} {
+		c := good
+		tc.change(&c)
+		if good.Overlap(c) != tc.want || c.Overlap(good) != tc.want {
+			t.Errorf("%s: not %v", name, tc.want)
 		}
 	}
 }
