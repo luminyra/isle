@@ -145,8 +145,14 @@ func (e engine) pull(ctx context.Context, image string) error {
 	}
 }
 
+// rename gives a container a name that no other has, or is a conflict.
+func (e engine) rename(ctx context.Context, name, to string) error {
+	return e.call(ctx, http.MethodPost, "/containers/"+name+"/rename", url.Values{"name": {to}}, nil, nil)
+}
+
 // container is what Docker says of one.
 type container struct {
+	ID      string `json:"Id"`
 	Created time.Time
 	State   struct{ Status string }
 	Config  struct{ Labels map[string]string }
@@ -180,12 +186,15 @@ func (e engine) remove(ctx context.Context, name string) error {
 	return err
 }
 
-// write puts a small file into a container, whether or not it runs.
-func (e engine) write(ctx context.Context, name, path string, content []byte) error {
+// write puts small files, by their paths, into a container, whether or not it
+// runs.
+func (e engine) write(ctx context.Context, name string, files map[string][]byte) error {
 	var b bytes.Buffer
 	w := tar.NewWriter(&b)
-	_ = w.WriteHeader(&tar.Header{Name: strings.TrimPrefix(path, "/"), Mode: 0o644, Size: int64(len(content)), ModTime: time.Now()})
-	_, _ = w.Write(content)
+	for path, content := range files {
+		_ = w.WriteHeader(&tar.Header{Name: strings.TrimPrefix(path, "/"), Mode: 0o644, Size: int64(len(content)), ModTime: time.Now()})
+		_, _ = w.Write(content)
+	}
 	if err := w.Close(); err != nil {
 		return err
 	}

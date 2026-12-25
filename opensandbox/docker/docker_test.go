@@ -26,6 +26,7 @@ import (
 // of one server: the agent and the sidecar at once.
 type daemon struct {
 	mu      sync.Mutex
+	n       int
 	boxes   map[string]*made
 	files   map[string][]byte // of every container
 	calls   []string
@@ -41,6 +42,7 @@ type daemon struct {
 }
 
 type made struct {
+	id      string
 	spec    map[string]any
 	status  string
 	created time.Time
@@ -125,7 +127,8 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			say(409, "in use")
 			return
 		}
-		b := &made{status: "created", created: time.Now(), files: map[string][]byte{}}
+		d.n++
+		b := &made{id: fmt.Sprintf("%064d", d.n), status: "created", created: time.Now(), files: map[string][]byte{}}
 		maps.Copy(b.files, d.files)
 		_ = json.NewDecoder(r.Body).Decode(&b.spec)
 		d.boxes[name] = b
@@ -139,6 +142,11 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(list)
 	default:
 		b := d.boxes[parts[1]]
+		for name, x := range d.boxes {
+			if x.id == parts[1] {
+				b, parts[1] = x, name
+			}
+		}
 		if b == nil {
 			say(404, "no such container")
 			return
@@ -147,7 +155,7 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "GET json":
 			at := []map[string]string{{"HostIP": d.host, "HostPort": d.port}}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"Created": b.created, "State": map[string]string{"Status": b.status}, "Config": map[string]any{"Labels": b.spec["Labels"]},
+				"Id": b.id, "Created": b.created, "State": map[string]string{"Status": b.status}, "Config": map[string]any{"Labels": b.spec["Labels"]},
 				"NetworkSettings": map[string]any{"Ports": map[string]any{"44772/tcp": at, "18080/tcp": at}},
 			})
 		case "POST start":
@@ -156,6 +164,15 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			b.status = "running"
+			w.WriteHeader(204)
+		case "POST rename":
+			to := r.URL.Query().Get("name")
+			if d.boxes[to] != nil {
+				say(409, "in use")
+				return
+			}
+			delete(d.boxes, parts[1])
+			d.boxes[to] = b
 			w.WriteHeader(204)
 		case "DELETE":
 			delete(d.boxes, parts[1])
@@ -387,6 +404,8 @@ func TestReap(t *testing.T) {
 	}
 	reap(1)
 	d.change(func() { d.boxes[sidecar("half")].created = time.Now().Add(-time.Hour) })
+	reap(1) // it could be a spare that is handed out this moment
+	p.spare.lost["half"] = time.Now().Add(-time.Minute)
 	reap(0)
 }
 

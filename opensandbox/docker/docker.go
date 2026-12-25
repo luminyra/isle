@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -53,9 +54,10 @@ type Config struct {
 
 // Provider manages sandboxes on one Docker Engine.
 type Provider struct {
-	c   Config
-	d   engine
-	net *http.Client
+	c     Config
+	d     engine
+	net   *http.Client
+	spare spares
 	// Agents runs the commands and moves the files.
 	agent.Agents
 }
@@ -71,6 +73,7 @@ var (
 	_ isle.Versioner     = (*Provider)(nil)
 	_ isle.Porter        = (*Provider)(nil)
 	_ isle.Reaper        = (*Provider)(nil)
+	_ isle.Warmer        = (*Provider)(nil)
 )
 
 // New returns a provider. It does not ask Docker for anything yet.
@@ -123,7 +126,7 @@ func (p *Provider) Version(ctx context.Context) (string, error) {
 
 // settings changes with what Create asks of Docker, so that whoever tests the
 // containment tests it again.
-const settings = "2"
+const settings = "3"
 
 // The labels of a sidecar besides isle's own. Only those who may use Docker
 // read them.
@@ -181,6 +184,9 @@ func (p *Provider) Create(ctx context.Context, s isle.Spec) (isle.Instance, erro
 		}
 	}
 	id := p.id(s.Request)
+	if taken, err := p.take(ctx, id, s); taken || err != nil {
+		return isle.Instance{ID: id, Request: s.Request, State: isle.StateRunning}, err
+	}
 	making, done := context.WithTimeout(ctx, creation)
 	defer done()
 	err := p.create(making, id, s)
@@ -207,14 +213,26 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 	if err != nil {
 		return isle.ErrInvalid
 	}
-	labels := map[string]string{isle.OwnerLabel: p.c.Owner, isle.RequestLabel: s.Request, isle.TemplateLabel: s.Template, roleLabel: "sandbox"}
+	// A spare has no request yet: it is told by a file.
+	labels := map[string]string{isle.OwnerLabel: p.c.Owner, isle.TemplateLabel: s.Template, roleLabel: "sandbox"}
+	netLabels := map[string]string{isle.OwnerLabel: p.c.Owner, isle.TemplateLabel: s.Template, roleLabel: "sidecar"}
+	envs := "/dev/null"
+	if s.Request == "" {
+		envs = envFile
+	} else {
+		labels[isle.RequestLabel], netLabels[isle.RequestLabel] = s.Request, s.Request
+	}
+	// One process of containerd's for both containers instead of two, which
+	// saves about 4 MiB.
+	shim := m{"io.containerd.runc.v2.group": "isle-" + id}
 	agentToken, netToken := secret(), secret()
+	netLabels[agentLabel], netLabels[netLabel] = agentToken, netToken
 	loopback := []m{{"HostIp": "127.0.0.1", "HostPort": ""}}
 	ports := func(v any) m {
 		return m{strconv.Itoa(agent.Port) + "/tcp": v, strconv.Itoa(agent.SidecarPort) + "/tcp": v}
 	}
 	net := m{
-		"NetworkMode": "bridge", "PortBindings": ports(loopback), "CapAdd": []string{"NET_ADMIN"}, "LogConfig": logs,
+		"NetworkMode": "bridge", "PortBindings": ports(loopback), "CapAdd": []string{"NET_ADMIN"}, "LogConfig": logs, "Annotations": shim,
 		"Memory": 512 << 20, "PidsLimit": 512,
 		// The sidecar's rules for IPv6 are not complete.
 		"Sysctls": m{"net.ipv6.conf.all.disable_ipv6": "1", "net.ipv6.conf.default.disable_ipv6": "1", "net.ipv6.conf.lo.disable_ipv6": "1"},
@@ -234,12 +252,9 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 			// would allow the name servers in /etc/resolv.conf, a file that Docker
 			// has it share with the sandbox. Without it the network ends with the
 			// sidecar, and Get says that the sandbox failed.
-			"Entrypoint": []string{"/opt/opensandbox-egress/egress"},
-			"Env":        netEnv,
-			"Labels": map[string]string{
-				isle.OwnerLabel: p.c.Owner, isle.RequestLabel: s.Request, isle.TemplateLabel: s.Template,
-				roleLabel: "sidecar", agentLabel: agentToken, netLabel: netToken,
-			},
+			"Entrypoint":   []string{"/opt/opensandbox-egress/egress"},
+			"Env":          netEnv,
+			"Labels":       netLabels,
 			"ExposedPorts": ports(m{}), "HostConfig": net,
 		}); err != nil {
 			return err
@@ -280,7 +295,7 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 	env := []string{
 		"EXECD_ACCESS_TOKEN=sha256:" + hex.EncodeToString(sum[:]),
 		// The agent would log every command line, without a limit.
-		"EXECD_LOG_FILE=/dev/null", "EXECD_ENVS=/dev/null",
+		"EXECD_LOG_FILE=/dev/null", "EXECD_ENVS=" + envs,
 	}
 	if authority != nil {
 		// The agent's start script adds the certificate to those of the system,
@@ -294,7 +309,7 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 		env = append(env, k+"="+v)
 	}
 	host := m{
-		"NetworkMode": "container:" + sidecar(id), "CapDrop": caps, "SecurityOpt": []string{"no-new-privileges"}, "LogConfig": logs,
+		"NetworkMode": "container:" + sidecar(id), "CapDrop": caps, "SecurityOpt": []string{"no-new-privileges"}, "LogConfig": logs, "Annotations": shim,
 		"Memory": int64(s.MemoryMiB) << 20, "NanoCpus": int64(s.CPU) * 1e9, "PidsLimit": p.c.Pids,
 		"Mounts": []m{{"Type": "image", "Source": p.c.AgentImage, "Target": mount}},
 	}
@@ -308,10 +323,8 @@ func (p *Provider) create(ctx context.Context, id string, s isle.Spec) error {
 		return err
 	}
 	if authority != nil {
-		for _, name := range []string{authorityFile, "/usr/local/share/ca-certificates/isle.crt"} {
-			if err := p.d.write(ctx, box(id), name, authority); err != nil {
-				return err
-			}
+		if err := p.d.write(ctx, box(id), map[string][]byte{authorityFile: authority, "/usr/local/share/ca-certificates/isle.crt": authority}); err != nil {
+			return err
 		}
 	}
 	return p.start(ctx, box(id))
@@ -364,9 +377,11 @@ func (p *Provider) start(ctx context.Context, name string) error {
 	return p.d.call(ctx, http.MethodPost, "/containers/"+name+"/start", nil, nil, nil)
 }
 
+func expiry(at time.Time) []byte { return []byte(strconv.FormatInt(at.Unix()+1, 10)) }
+
 // expire writes when the sandbox may be deleted.
 func (p *Provider) expire(ctx context.Context, id string, at time.Time) error {
-	return p.d.write(ctx, sidecar(id), expiresFile, []byte(strconv.FormatInt(at.Unix()+1, 10)))
+	return p.d.write(ctx, sidecar(id), map[string][]byte{expiresFile: expiry(at)})
 }
 
 // enforced waits until the sidecar enforces its policy. Nothing of the sandbox
@@ -436,11 +451,24 @@ func (p *Provider) Get(ctx context.Context, id string) (isle.Instance, error) {
 		x.Request = b.Config.Labels[isle.RequestLabel]
 		return x, nil
 	}
-	x.Request = n.Config.Labels[isle.RequestLabel]
+	begun := n.Created
+	if x.Request = n.Config.Labels[isle.RequestLabel]; x.Request == "" {
+		// It was a spare.
+		r, e := p.d.read(ctx, sidecar(id), requestFile)
+		if e != nil && !errors.Is(e, isle.ErrMissing) {
+			return isle.Instance{}, e
+		}
+		request, at, _ := strings.Cut(string(r), " ")
+		x.Request = request
+		// Its container is renamed after the sidecar.
+		if t, bad := strconv.ParseInt(at, 10, 64); bad == nil && err != nil {
+			begun = time.Unix(t, 0)
+		}
+	}
 	switch {
 	case err != nil || b.State.Status == "created":
 		// A creation goes on, or it ended in the middle.
-		if time.Since(n.Created) < abandoned {
+		if time.Since(begun) < abandoned {
 			x.State = isle.StatePending
 		}
 	case n.State.Status != "running":
@@ -497,25 +525,20 @@ func (p *Provider) Extend(ctx context.Context, id string, expires time.Time) err
 
 // Reap implements isle.Reaper.
 func (p *Provider) Reap(ctx context.Context) error {
-	filter, _ := json.Marshal(map[string][]string{"label": {isle.OwnerLabel + "=" + p.c.Owner, roleLabel}})
-	var list []struct {
-		Names   []string
-		Created int64
-	}
-	if err := p.d.call(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"1"}, "filters": {string(filter)}}, nil, &list); err != nil {
+	old, err := p.list(ctx)
+	if err != nil {
 		return err
 	}
-	old := map[string]bool{}
-	for _, c := range list {
-		for _, name := range c.Names {
-			id := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(name, "/"), "isle-"), "net-")
-			old[id] = old[id] || time.Since(time.Unix(c.Created, 0)) > abandoned
-		}
-	}
+	p.spare.Lock()
+	maps.DeleteFunc(p.spare.lost, func(id string, _ time.Time) bool { _, there := old[id]; return !there })
+	p.spare.Unlock()
 	var failed []error
 	for id, old := range old {
 		b, err := p.d.read(ctx, sidecar(id), expiresFile)
-		over := errors.Is(err, isle.ErrMissing) && old
+		// Without an expiry it is what is left of a creation, or a spare that is
+		// handed out this moment, whose names change one after the other. The
+		// latter is over by the next time.
+		over := errors.Is(err, isle.ErrMissing) && old && p.lost(id)
 		if err == nil {
 			at, bad := strconv.ParseInt(string(b), 10, 64)
 			over = bad == nil && time.Now().Unix() >= at
@@ -529,6 +552,42 @@ func (p *Provider) Reap(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// list returns the IDs of the owner's sandboxes, and of what is left of them,
+// and whether each is too old for a creation that goes on.
+func (p *Provider) list(ctx context.Context) (map[string]bool, error) {
+	filter, _ := json.Marshal(map[string][]string{"label": {isle.OwnerLabel + "=" + p.c.Owner, roleLabel}})
+	var list []struct {
+		Names   []string
+		Created int64
+	}
+	if err := p.d.call(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"1"}, "filters": {string(filter)}}, nil, &list); err != nil {
+		return nil, err
+	}
+	old := map[string]bool{}
+	for _, c := range list {
+		for _, name := range c.Names {
+			id := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(name, "/"), "isle-"), "net-")
+			old[id] = old[id] || time.Since(time.Unix(c.Created, 0)) > abandoned
+		}
+	}
+	return old, nil
+}
+
+// lost reports whether a sandbox had no expiry some time ago either.
+func (p *Provider) lost(id string) bool {
+	p.spare.Lock()
+	defer p.spare.Unlock()
+	since, ok := p.spare.lost[id]
+	if !ok {
+		if p.spare.lost == nil {
+			p.spare.lost = map[string]time.Time{}
+		}
+		p.spare.lost[id] = time.Now()
+		return false
+	}
+	return time.Since(since) > handing
 }
 
 // find returns the way to a sandbox's agent. It asks Docker each time: the

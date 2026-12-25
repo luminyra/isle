@@ -51,8 +51,9 @@ operations.
 which makes its user root on the machine. A sandbox is two containers. The
 sidecar owns the network, enforces the policy and publishes the agent on
 loopback; the sandbox shares that network, has no right to change it, and starts
-once the policy is in force. A sandbox takes about half a second to start and
-10 to 15 MiB of memory for both.
+once the policy is in force. A sandbox takes a few tenths of a second to start,
+longer when many start at once, and about 13 MiB of memory with all that Docker
+needs for it. The two containers share one process of containerd's.
 
 - **Every way in asks for a token.** The agent, and with it the ports of the
   sandbox, and the sidecar each have one, which the sandbox does not know. The
@@ -61,6 +62,10 @@ once the policy is in force. A sandbox takes about half a second to start and
   fill the disk there.
 - **A request gets one sandbox**, however often it is made: the containers' names
   follow from the owner and the request.
+- **Spares start at once.** `Warm` keeps sandboxes that run already, by their
+  `Spec`, and `Create` hands one out by renaming its containers, in 50 to 250 ms
+  also when many are asked for. Nobody used a spare before. They hold the memory
+  of any other sandbox, and expire two minutes after the last `Warm`.
 - **Nothing expires by itself.** Call `Reap` every minute or so. While the
   controller is down, sandboxes outlive their expiry.
 - **A sidecar that dies ends the network**, and `Get` reports the sandbox as
@@ -100,6 +105,7 @@ a `Spec` can require it.
 | `Files` | Uploads, downloads, lists and removes files, without a limit on size |
 | `Extender` | Sets a later expiry |
 | `Porter` | Says where HTTP requests and WebSockets for a port of a sandbox go |
+| `Warmer` | Keeps sandboxes that run already, for `Create` to hand out |
 | `Reaper` | Deletes the sandboxes that expired, for a provider that does not by itself |
 | `EgressChecker` | Confirms that a sandbox's network policy is in effect |
 

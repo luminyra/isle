@@ -363,6 +363,49 @@ func TestLocalReap(t *testing.T) {
 	}
 }
 
+// Spares are handed out once each, however many ask at once, and what is made
+// of them is a sandbox like any other.
+func TestLocalWarm(t *testing.T) {
+	t.Parallel()
+	p := local(t)
+	s := isle.Spec{Template: "test", Image: "alpine:3.23", CPU: 1, MemoryMiB: 128, Egress: &isle.Egress{Deny: isle.Internal()}}
+	list := []isle.Spare{{Spec: s, Count: 3}}
+	if err := p.Warm(t.Context(), list); err != nil {
+		t.Fatal(err)
+	}
+	reaping(t, p)
+	var wait sync.WaitGroup
+	for i := range 5 { // two more than there are
+		wait.Go(func() {
+			o := s
+			o.Request, o.Env, o.Expires = uuid.NewV7().String(), map[string]string{"N": fmt.Sprint("it's ", i)}, time.Now().Add(time.Minute)
+			began := time.Now()
+			x, err := p.Create(context.Background(), o)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer p.Delete(context.Background(), x.ID)
+			t.Logf("%d ms", time.Since(began).Milliseconds())
+			time.Sleep(2 * time.Second) // while Reap runs
+			out, _ := conform.Shell(t, p, x.ID, isle.Command{Line: `echo "$N"; nc -z -w 2 1.1.1.1 443 || echo closed`})
+			if out != fmt.Sprintf("it's %d\nclosed\n", i) {
+				t.Errorf("%q", out)
+			}
+			if err := p.CheckEgress(t.Context(), x.ID, *s.Egress); err != nil {
+				t.Error(err)
+			}
+			if got, err := p.FindByRequest(t.Context(), o.Request); err != nil || got.ID != x.ID || got.State != isle.StateRunning {
+				t.Errorf("%+v, %v", got, err)
+			}
+		})
+	}
+	wait.Wait()
+	if err := p.Warm(t.Context(), nil); err != nil {
+		t.Error(err)
+	}
+}
+
 // How long a sandbox takes until it runs its first command.
 func TestLocalSpeed(t *testing.T) {
 	p := local(t)

@@ -20,11 +20,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ErrTooLarge`: an answer longer than the adapter reads.
 - `opensandbox/docker`: a provider that starts sandboxes on a Docker Engine by itself, with OpenSandbox's agent and network sidecar and without its server. The agent and the sidecar ask for tokens that the sandbox does not know, the agent is mounted read-only, and a sidecar that dies is not started again. It needs Docker 28.
 - `Credential` and `Spec.Credentials`: headers that the provider adds to some of a sandbox's HTTPS requests, whose values nothing in the sandbox reads. `opensandbox/docker` offers it.
+- `Warmer` and `Spare`: a provider that keeps sandboxes which run already, so that `Create` hands one out. `opensandbox/docker` does, in 50 to 250 ms, also many at once.
 - `Reaper`: a provider that deletes expired sandboxes only when it is told to, such as `opensandbox/docker`.
 - `Porter` and `Capabilities.Ports`: where HTTP requests and WebSockets for a port of a sandbox go. opensandbox: `Port` leads through the agent that Docker publishes on loopback, and refuses the ports of OpenSandbox itself.
 
 ### Changed
 
+- opensandbox/docker: both containers of a sandbox share one process of containerd's, which saves about 4 MiB for each sandbox.
 - opensandbox: `List` reads at most 1 MiB and 5000 entries, and returns `ErrTooLarge` beyond. A forged answer of 15 MiB used to take gigabytes of memory.
 - opensandbox: the agent's log is turned off. It put every command line, and whatever a sandbox sent its own agent, into Docker's log of the container.
 - opensandbox: the documentation says that the server's proxy to the sandboxes checks no API key. Keep the server on loopback, or behind a proxy that checks it.
