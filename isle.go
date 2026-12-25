@@ -314,6 +314,24 @@ type Route struct {
 	Header http.Header
 }
 
+// Warmer is a provider that keeps spare instances, which run already, so that
+// Create hands one out instead of making one.
+type Warmer interface {
+	// Warm makes the owner's spares those of list, and no others: it creates
+	// what lacks and deletes what is too many. Create takes one whose Spec is
+	// the same but for Request, Env and Expires, which are ignored here. Call
+	// it every half a minute, or spares expire, and after a Create, which may
+	// have taken one. An empty list deletes them all. A call while another
+	// runs does nothing.
+	Warm(ctx context.Context, list []Spare) error
+}
+
+// Spare says how many instances of a Spec to keep.
+type Spare struct {
+	Spec  Spec
+	Count int
+}
+
 // Reaper is a provider that deletes expired instances only when it is told to.
 type Reaper interface {
 	// Reap deletes the owner's instances whose expiry has passed, and what a
