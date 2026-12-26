@@ -8,21 +8,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `Commander`: commands that run in the background. Start one, read its output from a byte offset, ask for its exit code, cancel it with its children.
-- `Files`: upload, download, list and remove files of any content.
-- `Extender`: give a sandbox a later expiry.
-- `Egress` in `Spec` and `EgressChecker`: which networks a sandbox may reach, and whether that is in effect. `ErrUnenforced` says it is not, or that nobody can tell; delete the sandbox then. `Internal()` lists the private, loopback, link-local, metadata, shared, multicast and reserved networks of IPv4 and IPv6 to deny.
-- `Spec.Env` and `Spec.DiskMiB`. A backend may accept a disk limit and not enforce it.
-- `Versioner`: the version of the backend, to tell when it changed.
-- `Capabilities` say whether a provider has background commands, files, extension and egress policies.
-- opensandbox: all of the above. `WithIsolation("kata")` states how the server isolates its sandboxes, which its API does not report.
-
-- `ErrTooLarge`: an answer longer than the adapter reads.
+- opensandbox: background commands, files, extension, egress policies, disk limits, ports and the version of the server, as isle v0.6.0 describes them. `WithIsolation("kata")` states how the server isolates its sandboxes, which its API does not report.
 - `opensandbox/docker`: a provider that starts sandboxes on a Docker Engine by itself, with OpenSandbox's agent and network sidecar and without its server. The agent and the sidecar ask for tokens that the sandbox does not know, the agent is mounted read-only, and a sidecar that dies is not started again. It needs Docker 28.
-- `Credential` and `Spec.Credentials`: headers that the provider adds to some of a sandbox's HTTPS requests, whose values nothing in the sandbox reads. `opensandbox/docker` offers it.
-- `Warmer` and `Spare`: a provider that keeps sandboxes which run already, so that `Create` hands one out. `opensandbox/docker` does, in 50 to 250 ms, also many at once.
-- `Reaper`: a provider that deletes expired sandboxes only when it is told to, such as `opensandbox/docker`.
-- `Porter` and `Capabilities.Ports`: where HTTP requests and WebSockets for a port of a sandbox go. opensandbox: `Port` leads through the agent that Docker publishes on loopback, and refuses the ports of OpenSandbox itself.
 
 ### Changed
 
@@ -40,7 +27,26 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - opensandbox: a background command that uses up the sandbox's memory is ended itself. Before, the kernel now and then chose the sandbox.
 - opensandbox: `Exec` returns the output without the newline at its end, whichever release of the agent runs.
 - opensandbox: `Exec`, `Commander` and `Files` are now methods of an embedded value, which `opensandbox/docker` shares. Calls stay the same.
-- opensandbox requires the isle release with the contracts above.
+- opensandbox requires isle v0.6.0.
+
+## [0.6.0] - 2026-12-27
+
+Released as `v0.6.0`.
+
+### Added
+
+- `Commander`: commands that run in the background. Start one, read its output from a byte offset, ask for its exit code, cancel it with its children.
+- `Files`: upload, download, list and remove files of any content.
+- `Extender`: give a sandbox a later expiry.
+- `Egress` in `Spec` and `EgressChecker`: which networks a sandbox may reach, and whether that is in effect. `ErrUnenforced` says it is not, or that nobody can tell; delete the sandbox then. `Internal()` lists the private, loopback, link-local, metadata, shared, multicast and reserved networks of IPv4 and IPv6 to deny.
+- `Spec.Env` and `Spec.DiskMiB`. A backend may accept a disk limit and not enforce it.
+- `Versioner`: the version of the backend, to tell when it changed.
+- `Capabilities` say whether a provider has background commands, files, extension and egress policies.
+- `ErrTooLarge`: an answer longer than the adapter reads.
+- `Credential` and `Spec.Credentials`: headers that the provider adds to some of a sandbox's HTTPS requests, whose values nothing in the sandbox reads. `opensandbox/docker` offers it.
+- `Warmer` and `Spare`: a provider that keeps sandboxes which run already, so that `Create` hands one out. `opensandbox/docker` does, in 50 to 250 ms, also many at once.
+- `Reaper`: a provider that deletes expired sandboxes only when it is told to, such as `opensandbox/docker`.
+- `Porter` and `Capabilities.Ports`: where HTTP requests and WebSockets for a port of a sandbox go. opensandbox: `Port` leads through the agent that Docker publishes on loopback, and refuses the ports of OpenSandbox itself.
 
 ## [opensandbox 0.3.0] - 2026-12-23
 
