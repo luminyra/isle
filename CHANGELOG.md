@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [opensandbox 0.4.0] - 2026-12-27
+
+Released as `opensandbox/v0.4.0`.
+
 ### Added
 
 - opensandbox: background commands, files, extension, egress policies, disk limits, ports and the version of the server, as isle v0.6.0 describes them. `WithIsolation("kata")` states how the server isolates its sandboxes, which its API does not report.
