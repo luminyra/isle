@@ -26,12 +26,14 @@ const api = "/v1.48"
 type engine struct{ http *http.Client }
 
 func newEngine(socket string) engine {
-	return engine{&http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "unix", socket)
-		},
-		MaxIdleConnsPerHost: 16, IdleConnTimeout: time.Minute,
-	}}}
+	return engine{&http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "unix", socket)
+			},
+			MaxIdleConnsPerHost: 16, IdleConnTimeout: time.Minute,
+		}}}
 }
 
 // refusal is an answer of the Docker Engine other than 2xx and 304.
@@ -152,11 +154,12 @@ func (e engine) rename(ctx context.Context, name, to string) error {
 
 // container is what Docker says of one.
 type container struct {
-	ID      string `json:"Id"`
-	Created time.Time
-	State   struct{ Status string }
-	Config  struct{ Labels map[string]string }
-	Network struct {
+	ID         string `json:"Id"`
+	Created    time.Time
+	State      struct{ Status string }
+	HostConfig struct{ NanoCPUs int64 }
+	Config     struct{ Labels map[string]string }
+	Network    struct {
 		Ports map[string][]struct{ HostIP, HostPort string }
 	} `json:"NetworkSettings"`
 }

@@ -34,6 +34,13 @@ whose label `isle-owner` starts with `isle-test`. Cached images stay.
 
 Both offer foreground and background commands, files, extension, ports and egress policies.
 
+The local Docker adapter also implements `isle.StatsProvider`. Call
+`provider.Stats(ctx, instance.ID)` to sample the running work container without
+its network sidecar. CPU is a percentage of one core and may be nil on the
+first reading. Memory is the working set in bytes. PIDs, CPU and memory limits
+and cumulative block I/O are included. Allow a few seconds for Docker to take
+two CPU readings. Sampling does not extend the sandbox lifetime.
+
 Run <code>cd opensandbox && go test -v -run TestProvider</code> to follow this example with the mock OpenSandbox server.
 
 <p align="center"><a href="https://images.luminyra.dev/luminyra/github/isle/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/isle/demo.webp" alt="Both mock providers create running instance one for request req. Looking up the request finds the same instance. After deletion, Get returns ErrMissing." width="760"></a></p>

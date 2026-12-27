@@ -418,3 +418,18 @@ func TestLocalSpeed(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalStats(t *testing.T) {
+	p := local(t)
+	x := conform.Start(t, p, isle.Spec{Egress: &isle.Egress{Deny: isle.Internal()}})
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	s, err := p.Stats(ctx, x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.At.IsZero() || s.CPULimit != 1 || s.MemoryLimit != 128<<20 || s.Memory <= 0 || s.Memory > s.MemoryLimit || s.PIDs < 1 {
+		t.Fatalf("unexpected workload measurements: %+v", s)
+	}
+	t.Logf("workload memory %d / %d bytes, CPU limit %g cores, PIDs %d", s.Memory, s.MemoryLimit, s.CPULimit, s.PIDs)
+}

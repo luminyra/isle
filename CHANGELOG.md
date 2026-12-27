@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [opensandbox 0.5.0] - 2026-12-27
+
+Released as `opensandbox/v0.5.0`.
+
+### Added
+
+- The Docker provider reports work container statistics through isle.StatsProvider, excluding the network sidecar.
+
 ## [0.7.0] - 2026-12-27
 
 Released as `v0.7.0`.

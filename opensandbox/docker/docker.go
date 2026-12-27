@@ -65,6 +65,7 @@ type Provider struct {
 var (
 	_ isle.Provider      = (*Provider)(nil)
 	_ isle.Executor      = (*Provider)(nil)
+	_ isle.StatsProvider = (*Provider)(nil)
 	_ isle.Identifier    = (*Provider)(nil)
 	_ isle.Commander     = (*Provider)(nil)
 	_ isle.Files         = (*Provider)(nil)
