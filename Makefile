@@ -26,7 +26,7 @@ vet: ## Run static analysis in every module
 
 fix: ## Fail if go fix would change a file in any module (the CI gate)
 	@status=0; for module in $(MODULES); do \
-		out=$$(cd "$$module" && $(GO) fix -diff ./...); \
+		out=$$(cd "$$module" && $(GO) fix -diff ./...) || status=1; \
 		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
 	done; exit $$status
 
