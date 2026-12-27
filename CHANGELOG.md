@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+Released as `v0.7.0`.
+
+### Added
+
+- Providers can implement StatsProvider to report the CPU, memory, PID and block I/O counters of a running workload.
+
 ## [opensandbox 0.4.0] - 2026-12-27
 
 Released as `opensandbox/v0.4.0`.

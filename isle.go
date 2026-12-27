@@ -146,6 +146,27 @@ type Provider interface {
 	Delete(context.Context, string) error
 }
 
+// Stats is a snapshot of the instance workload, excluding networking sidecars.
+type Stats struct {
+	At time.Time `json:"at"`
+	// CPU is a percentage of one core or nil without a usable previous reading.
+	CPU      *float64 `json:"cpu"`
+	CPULimit float64  `json:"cpuLimit"`
+	// Memory is the working set in bytes.
+	Memory      int64 `json:"memory"`
+	MemoryLimit int64 `json:"memoryLimit"`
+	PIDs        int64 `json:"pids"`
+	// Block I/O in bytes since this container started.
+	ReadBytes  int64 `json:"readBytes"`
+	WriteBytes int64 `json:"writeBytes"`
+}
+
+// StatsProvider is an optional provider capability. It measures a running
+// instance by its provider ID without extending its lifetime.
+type StatsProvider interface {
+	Stats(context.Context, string) (Stats, error)
+}
+
 // Executor runs a shell command in an instance, given its ID, and returns
 // its standard output.
 type Executor interface {
