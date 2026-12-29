@@ -371,7 +371,7 @@ func ValidPath(p string) bool {
 // every required capability, returning ErrUnsupported.
 func (s Spec) Validate(c Capabilities) error {
 	switch {
-	case !validID.MatchString(s.Request), !validID.MatchString(s.Template), s.Image == "",
+	case !ValidID(s.Request), !s.ValidTemplate(), s.Image == "",
 		s.CPU < 1, s.MemoryMiB < 128, s.DiskMiB < 0, !s.Expires.After(time.Now()), !validEnv(s.Env), !s.Egress.valid():
 		return ErrInvalid
 	}
@@ -504,9 +504,15 @@ const (
 	OwnerLabel = "isle-owner"
 )
 
-// ValidID reports whether id is acceptable as a request, template or
-// instance ID: 1 to 80 ASCII letters, digits, underscores or hyphens.
+// ValidID reports whether id is acceptable as a request or instance ID:
+// 1 to 80 ASCII letters, digits, underscores or hyphens.
 func ValidID(id string) bool { return validID.MatchString(id) }
+
+// ValidTemplate checks the template identifier independently of the request ID.
+// It accepts existing IDs and names containing internal dots.
+func (s Spec) ValidTemplate() bool {
+	return !strings.HasPrefix(s.Template, ".") && !strings.HasSuffix(s.Template, ".") && ValidID(strings.ReplaceAll(s.Template, ".", "-"))
+}
 
 // HTTPClient checks a provider API origin and key for an adapter and returns
 // a client with a 30-second timeout that never follows redirects. The origin

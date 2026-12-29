@@ -145,3 +145,24 @@ func TestInternal(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateIDIsIndependentOfRequestID(t *testing.T) {
+	s := Spec{Request: "req-1", Template: "python.3.12", Image: "image", CPU: 1, MemoryMiB: 128, Expires: time.Now().Add(time.Minute)}
+	for _, template := range []string{"python.3.12", "legacy_Template-1", strings.Repeat("a", 80)} {
+		s.Template = template
+		if err := s.Validate(Capabilities{}); err != nil {
+			t.Errorf("template %q: %v", template, err)
+		}
+	}
+	for _, template := range []string{".python", "python.", "py/3", "py\x003", strings.Repeat("a", 81)} {
+		s.Template = template
+		if err := s.Validate(Capabilities{}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("template %q accepted", template)
+		}
+	}
+	s.Template = "python.3"
+	s.Request = "req.1"
+	if err := s.Validate(Capabilities{}); !errors.Is(err, ErrInvalid) || ValidID(s.Request) {
+		t.Error("request ID syntax was widened")
+	}
+}

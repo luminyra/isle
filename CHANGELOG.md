@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Template names may include internal dots, independently of the existing request and instance ID rules.
+
 ## [opensandbox 0.5.0] - 2026-12-27
 
 Released as `opensandbox/v0.5.0`.
