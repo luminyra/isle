@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [opensandbox 0.5.1] - 2026-12-29
+
+Released as `opensandbox/v0.5.1`.
+
+### Dependencies
+
+- [`opensandbox`](https://github.com/luminyra/isle/compare/opensandbox/v0.5.0...opensandbox/v0.5.1) updates its Go module dependencies, including `isle v0.8.0`.
+
 ## [0.8.0] - 2026-12-29
 
 Released as `v0.8.0`.
