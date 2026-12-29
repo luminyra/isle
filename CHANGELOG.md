@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+Released as `v0.8.0`.
+
 ### Fixed
 
 - Template names may include internal dots, independently of the existing request and instance ID rules.
