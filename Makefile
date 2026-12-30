@@ -16,7 +16,8 @@ define in_modules
 endef
 
 fmt-check: ## Check formatting
-	@test -z "$$(gofmt -l .)"
+	@files="$$(gofmt -l .)" || exit 1; \
+	test -z "$$files" || { echo "Run gofmt on:"; echo "$$files"; exit 1; }
 
 tidy: ## Verify module metadata against the published dependencies
 	$(call in_modules,$(GO) mod tidy -diff)
